@@ -7,11 +7,16 @@
 export const COLOURS = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf'];
 export const colourOf = (number) => COLOURS[number % COLOURS.length];
 
+/**
+ * label:  the button on a file row.
+ * suffix: added to the file's name in the CSV's column headers.
+ * short:  added to the file's name in the plot's legend and hover, as in the image's legend.
+ */
 export const CURVES = [
-  { name: 'response', label: 'Response', suffix: '' },
-  { name: 'crosstalk', label: 'Crosstalk', suffix: ' crosstalk' },
-  { name: 'h2', label: '2nd', suffix: ' 2nd harmonic' },
-  { name: 'h3', label: '3rd', suffix: ' 3rd harmonic' },
+  { name: 'response', label: 'Response', suffix: '', short: '' },
+  { name: 'crosstalk', label: 'Crosstalk', suffix: ' crosstalk', short: ' xtalk' },
+  { name: 'h2', label: '2nd', suffix: ' 2nd harmonic', short: ' 2h' },
+  { name: 'h3', label: '3rd', suffix: ' 3rd harmonic', short: ' 3h' },
 ];
 
 /** Smoothing choices: the filter's cutoff. Smaller is heavier. 0.5 is the standard plot's. */

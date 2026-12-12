@@ -122,7 +122,7 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
           mode: 'lines',
           x: data.f,
           y: data.db,
-          name: entry.label + curve.suffix,
+          name: entry.label + curve.short,
           legendgroup: entry.key,
           showlegend: index === 0,
           line: { color: colourOf(entry.set.colour), ...LINES[curve.name] },
