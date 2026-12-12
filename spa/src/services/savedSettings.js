@@ -46,7 +46,7 @@ export function saveSettings(settings) {
 
 /**
  * The Explorer's inputs kept between visits: what each file is, the test record, the recording
- * type, the equipment line and the author. Its title is not kept.
+ * type and the equipment line. Its title is not kept, and the author is the shared one above.
  */
 const EXPLORER_KEY = 'sjplot_explorer';
 
@@ -55,7 +55,6 @@ export const DEFAULT_EXPLORER_SETTINGS = {
   testRecord: 'STR100',
   recordingType: 'withRIAA',
   equipInfo: '',
-  author: '',
 };
 
 export function loadExplorerSettings() {

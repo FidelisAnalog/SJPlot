@@ -90,10 +90,11 @@ function FileRow({ file, referenceMode, referenceKey, onRename, onRemove, onSet,
  * The comparison explorer: load several recordings and compare any mix of their curves.
  * A starting point. Nothing here is kept when the page is reloaded.
  */
-export default function Explorer({ status, active }) {
+export default function Explorer({ status, active, settings, onSettings }) {
   const [files, setFiles] = useState([]);
-  // What each file is, the test record, the recording type, the equipment line and the author
-  // come back as they were left on the last visit. The title does not.
+  // What each file is, the test record, the recording type and the equipment line come back as
+  // they were left on the last visit. The title does not. The author is not the Explorer's own:
+  // it is the one copy shared with Standard and Advanced, and is saved with their settings.
   const [source, setSource] = useState(() => {
     const saved = loadExplorerSettings();
     return {
@@ -106,12 +107,12 @@ export default function Explorer({ status, active }) {
     const saved = loadExplorerSettings();
     return {
       smoothing: 0.5, normMode: 'same_point', normalize: '1000', endF: '20000',
-      plotInfo: '', equipInfo: saved.equipInfo, author: saved.author,
+      plotInfo: '', equipInfo: saved.equipInfo,
     };
   });
   useEffect(() => {
-    saveExplorerSettings({ ...source, equipInfo: view.equipInfo, author: view.author });
-  }, [source, view.equipInfo, view.author]);
+    saveExplorerSettings({ ...source, equipInfo: view.equipInfo });
+  }, [source, view.equipInfo]);
   const [pickedReference, setPickedReference] = useState(null);
   const [finished, setFinished] = useState({}); // curve set key -> finished curves
   const [error, setError] = useState(null);
@@ -221,7 +222,7 @@ export default function Explorer({ status, active }) {
       }));
       const drawn = await drawComparisonPlot(items, {
         // A blank equipment line stays blank on the image.
-        plot_info: view.plotInfo || 'Comparison', equip_info: view.equipInfo, author: view.author,
+        plot_info: view.plotInfo || 'Comparison', equip_info: view.equipInfo, author: settings.author,
         normalize, normalize_mode: view.normMode, reference: Math.max(0, drawable.findIndex((entry) => entry.isReference)),
         start_f: null, end_f: endF, smoothing: view.smoothing,
         // The image covers the region zoomed to on screen. Not zoomed: it is drawn as usual.
@@ -328,7 +329,7 @@ export default function Explorer({ status, active }) {
           <Box sx={{ ...GRID, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' } }}>
             <TextField {...field} label="Plot Info (Title)" placeholder="Comparison" value={view.plotInfo} onChange={setViewField('plotInfo')} autoComplete="off" slotProps={SHRINK} />
             <TextField {...field} label="Equipment Info" placeholder={DEFAULT_EQUIP_INFO} value={view.equipInfo} onChange={setViewField('equipInfo')} slotProps={SHRINK} />
-            <TextField {...field} label="Author" placeholder="Author Name" value={view.author} onChange={setViewField('author')} autoComplete="off" slotProps={SHRINK} />
+            <TextField {...field} label="Author" placeholder="Author Name" value={settings.author} onChange={(e) => onSettings({ ...settings, author: e.target.value })} autoComplete="off" slotProps={SHRINK} />
           </Box>
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5 }}>
             <Button variant="contained" startIcon={<Download />} disabled={busy} onClick={downloadImage} sx={{ textTransform: 'none' }}>

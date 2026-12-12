@@ -81,7 +81,7 @@ export default function App() {
         <StandardAdvanced mode={tab === 'explorer' ? lastStandardTab.current : tab} settings={settings} onSettings={setSettings} status={status} />
       </Box>
       <Box sx={{ display: tab === 'explorer' ? 'block' : 'none' }}>
-        <Explorer status={status} active={tab === 'explorer'} />
+        <Explorer status={status} active={tab === 'explorer'} settings={settings} onSettings={setSettings} />
       </Box>
 
       <Footer />
