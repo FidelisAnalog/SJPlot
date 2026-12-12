@@ -190,7 +190,9 @@ export default function Explorer({ status, active }) {
     () => shownSets(files, finished, referenceKey, referenceMode),
     [files, finished, referenceKey, referenceMode],
   );
-  const drawable = shown.filter((entry) => shownCurves(entry).length > 0);
+  // Kept the same from one render to the next unless the curves change. A new list each time
+  // made the plot draw itself again on every render, which threw away the zoom.
+  const drawable = useMemo(() => shown.filter((entry) => shownCurves(entry).length > 0), [shown]);
   const base = fileNameBase(view.plotInfo || 'SJPlot comparison');
 
   const downloadImage = async () => {
