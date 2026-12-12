@@ -163,14 +163,14 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
 
     const layout = {
       paper_bgcolor: theme.palette.background.paper,
-      plot_bgcolor: '#1a1a1a',
+      plot_bgcolor: theme.palette.background.paper,
       font: { color: theme.palette.text.secondary, size: 12 },
       margin: { t: 16, r: secondAxis ? 64 : 24, b: 96, l: 64 },
       height: 520,
       showlegend: true,
       legend: { orientation: 'h', x: 0, xanchor: 'left', y: -0.16, yanchor: 'top', bgcolor: 'rgba(0,0,0,0)' },
       hovermode: 'x unified',
-      hoverlabel: { bgcolor: '#121212', font: { color: '#e0e0e0' } },
+      hoverlabel: { bgcolor: theme.palette.background.default, font: { color: theme.palette.text.primary } },
       xaxis: {
         ...axis, type: 'log', title: { text: 'Frequency (Hz)' }, tickvals: TICKS, ticktext: TICK_TEXT, zeroline: false,
         range: drawn.x, autorange: false,

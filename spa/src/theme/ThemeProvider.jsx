@@ -4,14 +4,31 @@ import { CacheProvider } from '@emotion/react';
 import runtime from '../config/runtime.js';
 import { createScopedCache, EMBED_RESET } from '../embed/scopeStyles.js';
 
-/** Dark only. The look follows Browser ABX. */
+/**
+ * Dark only. The colours are the site's own: its Just the Docs scheme, "myhifi-dark"
+ * (Documentation/_sass/color_schemes/myhifi-dark.scss), with that theme's greys.
+ */
+export const SITE = {
+  body: '#2c2f33',       // $body-background-color
+  panel: '#23272a',      // $sidebar-color, also the header
+  raised: '#302d36',     // $base-button-color, tables, the search box
+  border: '#44434d',     // $border-color
+  text: '#e6e1e8',       // $body-text-color
+  textDim: '#959396',    // $grey-dk-000: secondary text
+  heading: '#cc000e',    // $body-heading-color
+  accent: '#ff3341',     // $link-color and $btn-primary-color
+  accentSoft: '#dd6670', // $red-30
+};
+
 export const palette = {
   mode: 'dark',
-  primary: { main: '#1976d2' },
-  secondary: { main: '#f57c00' },
+  primary: { main: SITE.accent },
+  secondary: { main: SITE.accentSoft },
   success: { light: '#66bb6a', main: '#43a047', dark: '#2e7d32' },
-  error: { light: '#ef5350', main: '#e53935', dark: '#c62828' },
-  background: { default: '#121212', paper: '#1e1e1e' },
+  error: { light: '#dd6670', main: '#bd0f0f', dark: '#760a0a' },
+  background: { default: SITE.body, paper: SITE.panel },
+  text: { primary: SITE.text, secondary: SITE.textDim },
+  divider: SITE.border,
 };
 
 /** Menus, tooltips and other pop-ups are drawn inside the mount, not at the end of the host's <body>. */
