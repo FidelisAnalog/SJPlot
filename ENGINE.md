@@ -51,8 +51,11 @@ at a frequency, take the nearest point on that curve's own list. The levels in a
 are raw and uncalibrated (around 200 dB); only finished curves are meaningful as dB
 against the normalise point.
 
-`SJPlot.finish_all(results, settings)` gives the curves as plotted: smoothed, normalised
-and cut to `start_f`..`end_f`.
+`SJPlot.finish_all(results, settings)` gives the curves as plotted, in this order: cut to
+`start_f`..`end_f`, then smoothed, then normalised. The cut comes first so that points
+outside the range cannot shape the smoothed curve. The analysis files anything that is not
+the sweep (a click before it, noise after it) as a point at whatever frequency it peaks at,
+so a Result can hold stray points beyond the sweep's own range; set `end_f` to keep them out.
 
 Normalising modes (`normalize_mode`):
 

@@ -14,7 +14,8 @@ The steps, in order:
     cut_pieces(audio, rate, file_settings)     -> [(channel, piece), ...]
     analyse_piece(piece, rate, file_settings)  -> one Result
     analyse_file(source, file_settings)        -> one or two Results (the three above)
-    finish(result, level, settings)            -> curves ready to draw
+    finish(result, level, settings)            -> curves ready to draw: cut to the range,
+                                                  then smoothed, then normalised
     draw_standard(finished, settings)          -> figure (the five standard styles)
     draw_comparison(items, settings)           -> figure (several curve sets on one plot)
 
@@ -76,8 +77,8 @@ SETTINGS_DEFAULTS = {
     "normalize": 1000,                          # frequency set to 0 dB
     "normalize_mode": "balance",                # "balance", "same_point" or "reference"
     "reference": 0,                             # for "reference": which result sets the level
-    "start_f": None,                            # plot range; None means all of it
-    "end_f": None,
+    "start_f": None,                            # the frequency range of interest; None means all
+    "end_f": None,                              # of it. Curves are cut to it BEFORE smoothing
     "smoothing": 0.5,                           # the smoothing filter's cutoff; smaller is heavier
     "smoothing_order": 3,                       # the smoothing filter's order
     "override_y_limit_value": None,             # two numbers for the y axis
@@ -703,7 +704,10 @@ def analyse_piece(signal, Fs, file_settings=None, channel=None, sample_rate=None
     }
 
     # A curve too short to smooth means the file is not a sweep. Say so now.
-    _smoothed(result, SETTINGS_DEFAULTS)
+    for name in CURVE_NAMES:
+        levels = result[name]["db"]
+        if (name != "crosstalk" or len(levels) > 0) and _smooth_curve(levels, SETTINGS_DEFAULTS) is None:
+            raise ValueError(TOO_FEW_POINTS)
 
     return result
 
@@ -727,6 +731,9 @@ def analyse_file(source, file_settings=None):
 # ---------------------------------------------------------------------------
 
 CURVE_NAMES = ("response", "crosstalk", "h2", "h3")
+
+RANGE_TOO_NARROW = ("The frequency range is too narrow to smooth. Widen the start or end frequency "
+                    "so that it holds at least 13 points of the response.")
 
 TOO_FEW_POINTS = ("This file does not look like a sweep: "
                   "the analysis found too few frequency points to draw a curve.")
@@ -758,40 +765,67 @@ def hides_below_1k(settings):
     return _settings(settings, SETTINGS_DEFAULTS)["smoothing"] < 0.5
 
 
+def _in_range(result, settings):
+    """
+    The four curves of one Result, cut to the frequency range of interest. Nothing here
+    is smoothed yet.
+
+    The range is start_f..end_f, each curve cut at the nearest points on its own frequency
+    list. When below 1 kHz is hidden, everything below 1 kHz is dropped as well.
+
+    Out: a dict, curve name -> (frequencies, levels)
+    """
+    curves = {}
+    for name in CURVE_NAMES:
+        f, a = result[name]["f"], result[name]["db"]
+        if hides_below_1k(settings):
+            i = int(np.searchsorted(f, 1000))
+            f, a = f[i:], a[i:]
+        curves[name] = slice_frequency_range(f, a, settings["start_f"], settings["end_f"])
+    return curves
+
+
+def _smooth_curve(levels, settings):
+    """
+    Run the smoothing filter along one curve's levels.
+
+    Out: the smoothed levels, or None when the curve has too few points for the filter
+         (12 or fewer, for the usual third-order filter).
+    """
+    sos = iirfilter(settings["smoothing_order"], settings["smoothing"], btype='lowpass', output='sos')  # Low-pass filter
+    try:
+        return sosfiltfilt(sos, levels)
+    except ValueError:
+        return None
+
+
 def _smoothed(result, settings):
     """
-    The four curves of one Result, smoothed.
+    The four curves of one Result, cut to the frequency range of interest and then smoothed.
 
-    When below 1 kHz is hidden, each curve is cut at 1 kHz first and then smoothed,
-    so hidden points cannot shape what is shown.
+    The cut comes first, so that only points inside the range are smoothed and a stray
+    point outside it cannot shape what is shown. (A click before the sweep, or noise after
+    it, is filed by the analysis as a point at whatever frequency it peaks at. Smoothing
+    the whole curve and cutting afterwards let such points pull the curve's ends about.)
+
+    A response with too few points inside the range to smooth stops with a plain message.
+    Any other curve with too few is left unsmoothed.
 
     Out: fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3
     """
-    fout, aout = result["response"]["f"], result["response"]["db"]
-    foutx, aoutx = result["crosstalk"]["f"], result["crosstalk"]["db"]
-    fout2, aout2 = result["h2"]["f"], result["h2"]["db"]
-    fout3, aout3 = result["h3"]["f"], result["h3"]["db"]
-
-    if hides_below_1k(settings):
-        def from_1k(f, a):
-            i = int(np.searchsorted(f, 1000))
-            return f[i:], a[i:]
-        fout, aout = from_1k(fout, aout)
-        foutx, aoutx = from_1k(foutx, aoutx)
-        fout2, aout2 = from_1k(fout2, aout2)
-        fout3, aout3 = from_1k(fout3, aout3)
-
-    # Apply low-pass filter before normalization
-    sos = iirfilter(settings["smoothing_order"], settings["smoothing"], btype='lowpass', output='sos')  # Low-pass filter
-    try:
-        aout = sosfiltfilt(sos, aout)
-        aout2 = sosfiltfilt(sos, aout2)
-        aout3 = sosfiltfilt(sos, aout3)
-        if len(aoutx) > 0:
-            aoutx = sosfiltfilt(sos, aoutx)
-    except ValueError as error:
-        raise ValueError(TOO_FEW_POINTS) from error
-
+    curves = _in_range(result, settings)
+    out = []
+    for name in CURVE_NAMES:
+        f, a = curves[name]
+        if len(a) > 0:
+            smooth = _smooth_curve(a, settings)
+            if smooth is None and name == "response":
+                raise ValueError(RANGE_TOO_NARROW)
+            a = smooth if smooth is not None else np.asarray(a, dtype=float)
+        elif name == "response":
+            raise ValueError(RANGE_TOO_NARROW)
+        out.extend([f, a])
+    fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3 = out
     return fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3
 
 
@@ -800,12 +834,19 @@ def response_level(result, settings=None):
     The level normalising subtracts when this result sets it: its smoothed response
     at the point nearest the normalise frequency.
 
+    When the normalise frequency lies outside the range of interest, the level is read
+    from the whole curve instead, so the curves keep their level against that frequency.
+
     In:  one Result; settings - see SETTINGS_DEFAULTS.
     Out: a number, in dB.
     """
     settings = _settings(settings, SETTINGS_DEFAULTS)
+    normalize = settings["normalize"]
     fout, aout = _smoothed(result, settings)[:2]
-    i = find_nearest(fout, settings["normalize"])
+    if not (fout[0] <= normalize <= fout[-1]) and (settings["start_f"] or settings["end_f"]):
+        whole = {**settings, "start_f": None, "end_f": None}
+        fout, aout = _smoothed(result, whole)[:2]
+    i = find_nearest(fout, normalize)
     return float(aout[i])
 
 
@@ -839,27 +880,21 @@ def normalising_levels(results, settings=None):
 
 def finish(result, level, settings=None):
     """
-    Make one Result's curves ready to draw: smooth, subtract the level, cut to the range.
+    Make one Result's curves ready to draw: cut them to the range, smooth, subtract the level.
 
     In:  one Result; level - the number to subtract (see normalising_levels);
          settings - see SETTINGS_DEFAULTS.
     Out: the Result with its four curves finished, plus "level".
     """
     settings = _settings(settings, SETTINGS_DEFAULTS)
-    start_f, end_f = settings["start_f"], settings["end_f"]
 
+    # Already cut to start_f..end_f: the cut comes before the smoothing.
     fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3 = _smoothed(result, settings)
 
     aout = [a - level for a in aout]
     aoutx = [a - level for a in aoutx] if len(aoutx) > 0 else []
     aout2 = [a - level for a in aout2]
     aout3 = [a - level for a in aout3]
-
-    # Slice frequency range if start_f and end_f are provided
-    fout, aout = slice_frequency_range(fout, aout, start_f, end_f)
-    foutx, aoutx = slice_frequency_range(foutx, aoutx, start_f, end_f)
-    fout2, aout2 = slice_frequency_range(fout2, aout2, start_f, end_f)
-    fout3, aout3 = slice_frequency_range(fout3, aout3, start_f, end_f)
 
     finished = {key: value for key, value in result.items() if key not in CURVE_NAMES}
     finished["level"] = level
