@@ -191,6 +191,10 @@ def correct_audio(audio, Fs, file_settings=None):
     riaa_inverse = file_settings["riaa_inverse"]
     xg7001 = 1 if _is_record(file_settings, "xg7001") else 0
 
+    if Fs > 96000 and (riaa_mode != 0 or xg7001 == 1):
+        raise ValueError("RIAA and XG-7001 corrections need a file at 96 kHz or below. "
+                         f"This file is {Fs / 1000:g} kHz.")
+
     if Fs <96000:
         logger.info(f"Resampling to 96000")
         audio = resample(audio, int(len(audio) * 96000 / Fs))
@@ -678,7 +682,7 @@ def analyse_piece(signal, Fs, file_settings=None, channel=None, sample_rate=None
     def curve(f, a):
         return {"f": np.asarray(f).tolist(), "db": np.asarray(a, dtype=float).tolist()}
 
-    return {
+    result = {
         "id": file_settings["id"],
         "label": file_settings["label"],
         "file_name": file_settings["name"],
@@ -691,6 +695,11 @@ def analyse_piece(signal, Fs, file_settings=None, channel=None, sample_rate=None
         "h2": curve(fout2, aout2),
         "h3": curve(fout3, aout3),
     }
+
+    # A curve too short to smooth means the file is not a sweep. Say so now.
+    _smoothed(result, SETTINGS_DEFAULTS)
+
+    return result
 
 
 def analyse_file(source, file_settings=None):
@@ -712,6 +721,9 @@ def analyse_file(source, file_settings=None):
 # ---------------------------------------------------------------------------
 
 CURVE_NAMES = ("response", "crosstalk", "h2", "h3")
+
+TOO_FEW_POINTS = ("This file does not look like a sweep: "
+                  "the analysis found too few frequency points to draw a curve.")
 
 
 def slice_frequency_range(freq_array, amp_array, start_f=None, end_f=None):
@@ -765,11 +777,14 @@ def _smoothed(result, settings):
 
     # Apply low-pass filter before normalization
     sos = iirfilter(settings["smoothing_order"], settings["smoothing"], btype='lowpass', output='sos')  # Low-pass filter
-    aout = sosfiltfilt(sos, aout)
-    aout2 = sosfiltfilt(sos, aout2)
-    aout3 = sosfiltfilt(sos, aout3)
-    if len(aoutx) > 0:
-        aoutx = sosfiltfilt(sos, aoutx)
+    try:
+        aout = sosfiltfilt(sos, aout)
+        aout2 = sosfiltfilt(sos, aout2)
+        aout3 = sosfiltfilt(sos, aout3)
+        if len(aoutx) > 0:
+            aoutx = sosfiltfilt(sos, aoutx)
+    except ValueError as error:
+        raise ValueError(TOO_FEW_POINTS) from error
 
     return fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3
 
@@ -883,57 +898,41 @@ def plus_minus_db(finished, settings=None):
 # CSV
 # ---------------------------------------------------------------------------
 
-def _generate_csv_string(fo, ao, aox, ao2h, ao3h):
+def csv_text(finished):
     """
-    Helper function to generate CSV string from plot data arrays.
+    One finished result as CSV text.
 
-    Args:
-        fo: Frequency data
-        ao: Amplitude data
-        aox: Crosstalk data
-        ao2h: 2nd harmonic data
-        ao3h: 3rd harmonic data
+    Every value is on the row of the frequency it was measured at, with a blank where
+    a curve has no point at that frequency. (The harmonic curves have fewer points
+    than the response.)
 
-    Returns:
-        CSV formatted string
+    In:  one finished result.
+    Out: text with the columns Frequency, Amplitude, Crosstalk, 2nd Harmonic, 3rd Harmonic.
+         Frequency is a whole number; levels have two decimals.
     """
     import csv
     from io import StringIO
 
-    # Pad arrays to match frequency array length
-    dao = [*ao, *[''] * (len(fo) - len(ao))]
-    daox = [*aox, *[''] * (len(fo) - len(aox))]
-    dao2h = [*ao2h, *[''] * (len(fo) - len(ao2h))]
-    dao3h = [*ao3h, *[''] * (len(fo) - len(ao3h))]
+    curves = [finished[name] for name in CURVE_NAMES]
+    freqs = np.unique(np.concatenate([np.asarray(curve["f"], dtype=float) for curve in curves]))
+
+    columns = [np.char.mod('%d', freqs.astype(np.int64))]
+    for curve in curves:
+        column = np.full(len(freqs), '', dtype=object)
+        if len(curve["f"]) > 0:
+            rows = np.searchsorted(freqs, np.asarray(curve["f"], dtype=float))
+            column[rows] = np.char.mod('%.2f', np.asarray(curve["db"], dtype=float))
+        columns.append(column)
 
     csv_buffer = StringIO()
     writer = csv.writer(csv_buffer)
     writer.writerow(['Frequency', 'Amplitude', 'Crosstalk', '2nd Harmonic', '3rd Harmonic'])
-
-    for f, a, ax, a2, a3 in zip(fo, dao, daox, dao2h, dao3h):
-        # Format values: frequency as integer, amplitudes to 2 decimal places
-        f_out = f'{int(f)}' if f != '' else ''
-        a_out = f'{a:.2f}' if a != '' else ''
-        ax_out = f'{ax:.2f}' if ax != '' else ''
-        a2_out = f'{a2:.2f}' if a2 != '' else ''
-        a3_out = f'{a3:.2f}' if a3 != '' else ''
-        writer.writerow([f_out, a_out, ax_out, a2_out, a3_out])
+    writer.writerows(zip(*columns))
 
     csv_data = csv_buffer.getvalue()
     csv_buffer.close()
 
     return csv_data
-
-
-def csv_text(finished):
-    """
-    One finished result as CSV text.
-
-    In:  one finished result.
-    Out: text with the columns Frequency, Amplitude, Crosstalk, 2nd Harmonic, 3rd Harmonic.
-    """
-    return _generate_csv_string(finished["response"]["f"], finished["response"]["db"],
-                                finished["crosstalk"]["db"], finished["h2"]["db"], finished["h3"]["db"])
 
 
 # ---------------------------------------------------------------------------
@@ -991,7 +990,7 @@ def _legend_handler():
 
 def stamp_text(now):
     """The stamp in the plot's lower left corner."""
-    return "sjplot.com/online" + "\n" + "SJPlot " + __version__  + "\n" + \
+    return "sjplot.com" + "\n" + "ver. " + __version__  + "\n" + \
         now.strftime("%b %d, %Y %H:%M")
 
 
@@ -1443,6 +1442,18 @@ def figure_png(fig):
     return buf.getvalue()
 
 
+def figure_svg(fig):
+    """
+    The same figure as a vector drawing, for showing on a dark page.
+
+    In:  a figure from a draw function.
+    Out: the SVG's text.
+    """
+    buf = io.StringIO()
+    fig.savefig(buf, format='svg', bbox_inches='tight', pad_inches=.5)
+    return buf.getvalue()
+
+
 def close_figure(fig):
     """Close a figure to free its memory."""
     import matplotlib.pyplot as plt
@@ -1456,6 +1467,7 @@ def standard_plot(results, settings=None, now=None, stamp=None):
     In:  results - a list of one or two Results (not finished). settings - see
          SETTINGS_DEFAULTS. now, stamp - as draw_standard.
     Out: {"png": the image's bytes,
+          "svg": the same figure as a vector drawing (text),
           "csv": one CSV text per result,
           "plus_minus": one [plus, minus] pair per result}
     """
@@ -1464,10 +1476,12 @@ def standard_plot(results, settings=None, now=None, stamp=None):
     fig = draw_standard(finished, settings, now=now, stamp=stamp)
     try:
         png = figure_png(fig)
+        svg = figure_svg(fig)
     finally:
         close_figure(fig)
     return {
         "png": png,
+        "svg": svg,
         "csv": [csv_text(f) for f in finished],
         "plus_minus": [[float(x) for x in plus_minus_db(f, settings)] for f in finished],
     }
