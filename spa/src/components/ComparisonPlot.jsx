@@ -16,6 +16,34 @@ const LINES = {
 };
 const OPACITY = { h3: 0.7 };
 
+/** Lowest and highest value across some traces, with a little room, or null if there are none. */
+function extent(traces) {
+  let low = Infinity;
+  let high = -Infinity;
+  for (const trace of traces) {
+    for (const y of trace.y) {
+      if (y < low) low = y;
+      if (y > high) high = y;
+    }
+  }
+  if (low > high) return null;
+  const room = Math.max((high - low) * 0.05, 0.5);
+  return [low - room, high + room];
+}
+
+/**
+ * Ranges for the two y axes with 0 dB at the same height on both, worked out the way the
+ * image's align_yaxis does: both ranges are made to include 0, then stretched to share the
+ * same split above and below it.
+ */
+function alignedAtZero(first, second) {
+  const limits = [first, second].map(([low, high]) => [Math.min(low, 0), Math.max(high, 0)]);
+  const sizes = limits.map(([low, high]) => high - low);
+  const below = Math.min(...limits.map(([low], i) => low / sizes[i]));
+  const above = Math.max(...limits.map(([, high], i) => high / sizes[i]));
+  return sizes.map((size) => [below * size, above * size]);
+}
+
 /**
  * The explorer's on-screen plot, drawn with Plotly. It zooms; double-click resets.
  * Distortion gets a second axis only when it is drawn together with a response.
@@ -55,6 +83,18 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       });
     }
 
+    // With two axes, line 0 dB up on both. The amplitude axis starts from +/-5 dB, as in the image,
+    // unless a response goes outside that or crosstalk is drawn.
+    let ranges = null;
+    if (secondAxis) {
+      const amplitude = traces.filter((trace) => trace.yaxis === 'y');
+      const distortion = extent(traces.filter((trace) => trace.yaxis === 'y2'));
+      let main = extent(amplitude);
+      const within = main[0] >= -5 && main[1] <= 5;
+      if (within && !kinds.includes('crosstalk')) main = [-5, 5];
+      ranges = alignedAtZero(main, distortion);
+    }
+
     const grid = 'rgba(255,255,255,0.10)';
     const line = 'rgba(255,255,255,0.25)';
     const axis = { gridcolor: grid, linecolor: line, zeroline: true, zerolinecolor: line, showline: true };
@@ -74,9 +114,15 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       xaxis: {
         ...axis, type: 'log', title: { text: 'Frequency (Hz)' }, tickvals: TICKS, ticktext: TICK_TEXT, zeroline: false,
       },
-      yaxis: { ...axis, title: { text: anyResponse || !anyHarmonic ? 'Amplitude (dB)' : 'Distortion (dB)' } },
+      yaxis: {
+        ...axis, title: { text: anyResponse || !anyHarmonic ? 'Amplitude (dB)' : 'Distortion (dB)' },
+        ...(ranges ? { range: ranges[0], autorange: false } : { autorange: true }),
+      },
       ...(secondAxis ? {
-        yaxis2: { ...axis, title: { text: 'Distortion (dB)' }, overlaying: 'y', side: 'right', showgrid: false, zeroline: false },
+        yaxis2: {
+          ...axis, title: { text: 'Distortion (dB)' }, overlaying: 'y', side: 'right', showgrid: false, zeroline: false,
+          range: ranges[1], autorange: false,
+        },
       } : {}),
       // The normalise marker: an "x" at 0 dB when every curve is set to the same point, otherwise a line.
       shapes: inRange && normalizeMode !== 'same_point' ? [{
@@ -90,7 +136,10 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       });
     }
 
-    Plotly.react(div, traces, layout, { responsive: true, displaylogo: false, modeBarButtonsToRemove: ['lasso2d', 'select2d', 'toImage'] });
+    Plotly.react(div, traces, layout, {
+      responsive: true, displaylogo: false, doubleClick: 'reset',
+      modeBarButtonsToRemove: ['lasso2d', 'select2d', 'toImage', 'autoScale2d'],
+    });
     return undefined;
   }, [shown, normalize, normalizeMode, theme]);
 
