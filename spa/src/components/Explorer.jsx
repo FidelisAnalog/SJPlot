@@ -13,6 +13,7 @@ import {
 } from '../config/testRecords.js';
 import {
   CURVES, SMOOTHING_CHOICES, baseName, colourOf, comparisonCsv, namesByWhatDiffers, shownCurves, shownSets,
+  titleByWhatIsShared,
 } from '../plot/comparison.js';
 import { analyseFile, drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
 import { downloadUrl } from '../services/clipboard.js';
@@ -113,6 +114,7 @@ export default function Explorer({ status, active, settings, onSettings }) {
   useEffect(() => {
     saveExplorerSettings({ ...source, equipInfo: view.equipInfo });
   }, [source, view.equipInfo]);
+  const [titleEdited, setTitleEdited] = useState(false);
   const [pickedReference, setPickedReference] = useState(null);
   const [finished, setFinished] = useState({}); // curve set key -> finished curves
   const [error, setError] = useState(null);
@@ -233,7 +235,14 @@ export default function Explorer({ status, active, settings, onSettings }) {
   // Kept the same from one render to the next unless the curves change. A new list each time
   // made the plot draw itself again on every render, which threw away the zoom.
   const drawable = useMemo(() => shown.filter((entry) => shownCurves(entry).length > 0), [shown]);
-  const base = fileNameBase(view.plotInfo || 'SJPlot comparison');
+  // The title is filled in from what the loaded files share, and worked out again whenever
+  // files come or go. Once the user edits it, it is theirs for the rest of the session.
+  const autoTitle = useMemo(() => {
+    const taking = files.filter((file) => file.status !== 'error');
+    return titleByWhatIsShared(taking.map((file) => file.name), taking[0]?.settings.test_record);
+  }, [files]);
+  const title = titleEdited ? view.plotInfo : autoTitle;
+  const base = fileNameBase(title || 'SJPlot comparison');
 
   const downloadImage = async () => {
     setError(null);
@@ -244,7 +253,7 @@ export default function Explorer({ status, active, settings, onSettings }) {
       }));
       const drawn = await drawComparisonPlot(items, {
         // A blank equipment line stays blank on the image.
-        plot_info: view.plotInfo || 'Comparison', equip_info: view.equipInfo, author: settings.author,
+        plot_info: title || 'Comparison', equip_info: view.equipInfo, author: settings.author,
         normalize, normalize_mode: view.normMode, reference: Math.max(0, drawable.findIndex((entry) => entry.isReference)),
         start_f: null, end_f: endF, smoothing: view.smoothing,
         // The image covers the region zoomed to on screen. Not zoomed: it is drawn as usual.
@@ -350,7 +359,10 @@ export default function Explorer({ status, active, settings, onSettings }) {
         <Paper sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
           <Typography variant="subtitle2" color="primary.light">Downloads</Typography>
           <Box sx={{ ...GRID, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' } }}>
-            <TextField {...field} label="Plot Info (Title)" placeholder="Comparison" value={view.plotInfo} onChange={setViewField('plotInfo')} autoComplete="off" slotProps={SHRINK} />
+            <TextField
+              {...field} label="Plot Info (Title)" placeholder="Comparison" value={title} autoComplete="off" slotProps={SHRINK}
+              onChange={(e) => { setTitleEdited(true); setView({ ...view, plotInfo: e.target.value }); }}
+            />
             <TextField {...field} label="Equipment Info" placeholder={DEFAULT_EQUIP_INFO} value={view.equipInfo} onChange={setViewField('equipInfo')} slotProps={SHRINK} />
             <TextField {...field} label="Author" placeholder="Author Name" value={settings.author} onChange={(e) => onSettings({ ...settings, author: e.target.value })} autoComplete="off" slotProps={SHRINK} />
           </Box>

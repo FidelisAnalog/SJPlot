@@ -71,6 +71,12 @@ export function comparisonCsv(shown) {
   return `${lines.join('\r\n')}\r\n`;
 }
 
+/**
+ * A value written with leading zeros, such as "055pF", without them: "55pF". Only a number
+ * followed by its unit is touched; a word that is all digits is left alone.
+ */
+const tidyValue = (word) => (/^\d+(\.\d+)?[A-Za-z]+$/.test(word) ? word.replace(/^0+(?=\d)/, '') : word);
+
 /** A file's name without its ending: "VM740ML-STR100_30k-105pF_R.wav" -> "VM740ML-STR100_30k-105pF_R". */
 export const baseName = (fileName) => fileName.replace(/\.[^.]+$/, '');
 
@@ -93,8 +99,42 @@ export function namesByWhatDiffers(fileNames) {
   if (full.length < 2) return full;
   const words = full.map((name) => name.split(/[_\-\s]+/).filter(Boolean));
   const shared = words[0].filter((word) => words.every((list) => list.includes(word)));
-  // A value written with leading zeros, such as "055pF", is shown without them: "55pF".
-  // Only a number followed by its unit is touched; a word that is all digits is left alone.
-  const tidy = (word) => (/^\d+(\.\d+)?[A-Za-z]+$/.test(word) ? word.replace(/^0+(?=\d)/, '') : word);
-  return words.map((list, index) => list.filter((word) => !shared.includes(word)).map(tidy).join(' ') || full[index]);
+  return words.map((list, index) => list.filter((word) => !shared.includes(word)).map(tidyValue).join(' ') || full[index]);
+}
+
+/**
+ * A title for a set of files, from what they all share: the words namesByWhatDiffers drops.
+ * They are arranged in the usual shape, Cart / Load / Record:
+ *
+ *   Load:   the shared words that are a load value, a number ending in k or pF.
+ *   Record: the shared word that matches the test record. If the file names do not carry
+ *           the record, the test record itself.
+ *   Cart:   every other shared word, in file-name order. A shared "L" or "R" is added to it
+ *           as "Left" or "Right".
+ *
+ * A part with nothing in it is left out. If the files share nothing but the record, there is
+ * no title ("").
+ *
+ * @param {string[]} fileNames
+ * @param {string} testRecord The record's name, e.g. "STR100".
+ * @returns {string}
+ */
+export function titleByWhatIsShared(fileNames, testRecord) {
+  const words = fileNames.map((name) => baseName(name).split(/[_\-\s]+/).filter(Boolean));
+  if (!words.length) return '';
+  const shared = words[0].filter((word, index, list) => list.indexOf(word) === index && words.every((other) => other.includes(word)));
+
+  const plain = (word) => word.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  const record = plain(testRecord || '');
+  const isLoad = (word) => /^\d+(\.\d+)?(k|pF)$/i.test(word);
+  const isRecord = (word) => record !== '' && plain(word).length > 3 && (plain(word).includes(record) || record.includes(plain(word)));
+  const isChannel = (word) => word === 'L' || word === 'R';
+
+  const cart = shared.filter((word) => !isLoad(word) && !isRecord(word) && !isChannel(word));
+  const channel = shared.find(isChannel);
+  if (channel) cart.push(channel === 'L' ? 'Left' : 'Right');
+  const load = shared.filter(isLoad).map(tidyValue);
+  if (!cart.length && !load.length) return '';
+
+  return [cart.join(' '), load.join(' '), shared.filter(isRecord).join(' ') || testRecord || ''].filter(Boolean).join(' / ');
 }
