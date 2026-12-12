@@ -46,8 +46,10 @@ Test records: `STR100`, `TRS1007`, `TRS1005`, `STR120`, `STR130`, `STR170`, `QR2
 
 A Result holds four curves as analysed, before smoothing and normalising:
 `response`, `crosstalk`, `h2`, `h3`, each `{"f": [...], "db": [...]}`. Each curve has its
-own frequency list; the harmonic lists are shorter than the response's. To read a level
-at a frequency, take the nearest point on that curve's own list. The levels in a Result
+own frequency list. The harmonic lists stop earlier than the response's: a harmonic has to
+fit under half the sample rate, so at 96 kHz the 2nd harmonic ends at 23.8 kHz and the 3rd
+at 15.9 kHz. A mono file has an empty `crosstalk`. To read a level at a frequency, take the
+nearest point on that curve's own list. The levels in a Result
 are raw and uncalibrated (around 200 dB); only finished curves are meaningful as dB
 against the normalise point.
 
@@ -56,6 +58,15 @@ against the normalise point.
 outside the range cannot shape the smoothed curve. The analysis files anything that is not
 the sweep (a click before it, noise after it) as a point at whatever frequency it peaks at,
 so a Result can hold stray points beyond the sweep's own range; set `end_f` to keep them out.
+
+A response with 12 points or fewer inside the range cannot be smoothed and raises a
+`ValueError` saying the range is too narrow. Any other curve that short is returned
+unsmoothed. If the `normalize` frequency lies outside the range, the level is read from
+the whole curve.
+
+`smoothing` is the filter's cutoff, default 0.5; smaller is heavier. Below 0.5, everything
+under 1 kHz is dropped before smoothing, because the points are spaced differently there
+and the filter runs along the list of points, not along frequency.
 
 Normalising modes (`normalize_mode`):
 
@@ -74,7 +85,13 @@ png = SJPlot.comparison_plot(items, {"plot_info": "A against B"})["png"]
 ```
 
 Give each file its own `"id"` and a `"label"` in its file settings; the label is what the
-legend shows.
+legend shows. In the legend a crosstalk or harmonic line reads `label xtalk`, `label 2h`,
+`label 3h`.
+
+To draw only a region, add `"view"` to the comparison's settings:
+`{"x": [low Hz, high Hz], "y": [low dB, high dB], "y2": [low dB, high dB]}`. Any of the
+three may be left out. `y2` is the distortion axis, which exists only when harmonics are
+drawn together with a response.
 
 ## Errors
 
