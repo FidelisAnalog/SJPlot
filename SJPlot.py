@@ -15,7 +15,10 @@ The steps, in order:
     analyse_piece(piece, rate, file_settings)  -> one Result
     analyse_file(source, file_settings)        -> one or two Results (the three above)
     finish(result, level, settings)            -> curves ready to draw
-    draw_standard(finished, settings)          -> figure
+    draw_standard(finished, settings)          -> figure (the five standard styles)
+    draw_comparison(items, settings)           -> figure (several curve sets on one plot)
+
+Or in one call each: standard_plot(results, settings), comparison_plot(items, settings).
 
 A Result is plain data that can be written as JSON:
 
@@ -1430,6 +1433,212 @@ def draw_standard(finished, settings=None, now=None, stamp=None):
     plt.figtext(.17, .118, stamp, fontsize=6)
 
     return fig
+
+
+MATPLOTLIB_DEFAULT_COLOURS = ('#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd',
+                              '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf')
+
+CURVE_KIND_NAMES = {"response": "", "crosstalk": " crosstalk", "h2": " 2nd harmonic", "h3": " 3rd harmonic"}
+
+
+def comparison_labels(items, settings=None):
+    """
+    The legend label of each curve set in a comparison: the file's label, with "L" or
+    "R" added when both channels of one recording are in the list, and "(ref)" on the
+    reference when normalising is in "reference" mode.
+
+    In:  items - as draw_comparison takes. settings - see SETTINGS_DEFAULTS.
+    Out: a list of labels, one per item.
+    """
+    settings = _settings(settings, SETTINGS_DEFAULTS)
+    channels = {}
+    for item in items:
+        channels.setdefault(item.get("id"), set()).add(item.get("channel"))
+
+    labels = []
+    for index, item in enumerate(items):
+        label = item.get("label") or item.get("file_name") or f"Curve {index + 1}"
+        if item.get("channel") and {"L", "R"} <= channels[item.get("id")]:
+            label += " " + item["channel"]
+        if settings["normalize_mode"] == "reference" and index == settings["reference"]:
+            label += " (ref)"
+        labels.append(label)
+    return labels
+
+
+def draw_comparison(items, settings=None, now=None, stamp=None):
+    """
+    Draw a comparison of several curve sets on one plot.
+
+    In:  items - a list of finished results (from finish_all), each with two more keys:
+             "colour": a number; the set is drawn in matplotlib's default colour of
+                       that number (the eleventh repeats the first),
+             "show":   which of its curves to draw, from "response", "crosstalk",
+                       "h2", "h3".
+         settings - see SETTINGS_DEFAULTS. now, stamp - as draw_standard.
+    Out: a matplotlib figure. Save it with figure_png, then close it with close_figure.
+
+    Harmonics go on a second axis at the right only when a response is also drawn.
+    """
+    import matplotlib.pyplot as plt
+    from matplotlib.offsetbox import AnchoredText
+    from matplotlib.ticker import FuncFormatter
+    from matplotlib.transforms import blended_transform_factory
+
+    settings = _settings(settings, SETTINGS_DEFAULTS)
+    NORMALIZE = settings["normalize"]
+    START_F = settings["start_f"]
+    END_F = settings["end_f"]
+
+    plt.rcParams["xtick.minor.visible"] =  True
+    plt.rcParams["ytick.minor.visible"] =  True
+
+    fig, ax = plt.subplots(1, 1, figsize=(14,6))
+
+    def shown(item, name):
+        return name in item.get("show", ("response",)) and len(item[name]["f"]) > 0
+
+    any_response = any(shown(item, "response") for item in items)
+    any_crosstalk = any(shown(item, "crosstalk") for item in items)
+    any_harmonic = any(shown(item, "h2") or shown(item, "h3") for item in items)
+
+    # Harmonics get their own axis only when drawn together with a response.
+    axtwin = ax.twinx() if (any_harmonic and any_response) else None
+    harmonic_ax = axtwin if axtwin is not None else ax
+
+    labels = comparison_labels(items, settings)
+    lines = {"response": {"ax": ax},
+             "crosstalk": {"ax": ax, "linestyle": (0, (3, 1, 1, 1))},
+             "h2": {"ax": harmonic_ax, "linewidth": 0.75},
+             "h3": {"ax": harmonic_ax, "linewidth": 0.75, "alpha": 0.7}}
+
+    handles, handle_labels = [], []
+    x_low, x_high = [], []
+    response_low, response_high = [], []
+    for item, label in zip(items, labels):
+        colour = MATPLOTLIB_DEFAULT_COLOURS[int(item.get("colour", 0)) % 10]
+        first = True
+        for name in CURVE_NAMES:
+            if not shown(item, name):
+                continue
+            style = dict(lines[name])
+            target = style.pop("ax")
+            line, = target.semilogx(item[name]["f"], item[name]["db"], color=colour, **style)
+            x_low.append(np.min(item[name]["f"]))
+            x_high.append(np.max(item[name]["f"]))
+            if name == "response":
+                response_low.append(np.min(item[name]["db"]))
+                response_high.append(np.max(item[name]["db"]))
+            # One legend entry per curve set, on its first line drawn.
+            if first:
+                handles.append(line)
+                handle_labels.append(label + CURVE_KIND_NAMES[name])
+                first = False
+
+    # Y axis: +/-5 dB; automatic if a response goes outside it, or if crosstalk
+    # (or harmonics with no response) is on the main axis.
+    ax.set_ylim(-5,5)
+    outside = any_response and (min(response_low) < -5 or max(response_high) > 5)
+    if outside or any_crosstalk or (any_harmonic and axtwin is None):
+        ax.autoscale(enable=True, axis='y')
+
+    if axtwin is not None:
+        new_lim1, new_lim2 = align_yaxis(ax, axtwin)
+        ax.set_ylim(new_lim1)
+        axtwin.set_ylim(new_lim2)
+        axtwin.set_ylabel("Distortion (dB)")
+
+    ax.set_ylabel("Amplitude (dB)" if (any_response or any_crosstalk or not any_harmonic) else "Distortion (dB)")
+    ax.set_xlabel("Frequency (Hz)")
+
+    if handles:
+        (axtwin if axtwin is not None else ax).legend(handles, handle_labels, loc=8, ncol=10)
+
+    # Check if NORMALIZE is within the plot range
+    in_range = True
+    if START_F and START_F != "":
+        if NORMALIZE < int(START_F):
+            in_range = False
+    if END_F and END_F != "":
+        if NORMALIZE > int(END_F):
+            in_range = False
+    if hides_below_1k(settings) and NORMALIZE < 1000:
+        in_range = False
+
+    if in_range:
+        if settings["normalize_mode"] == "same_point":
+            ax.plot(NORMALIZE, 0, marker = 'x', color = 'm')
+        else:
+            ax.axline((NORMALIZE, 0), (NORMALIZE, 1), color = 'm', lw = 1)
+
+    anchored_text = AnchoredText('SJ',
+                        frameon=False, borderpad=0, pad=0.03,
+                        loc=1, bbox_transform=ax.transAxes,
+                        prop={'color':'m','fontsize':25,'alpha':.4,
+                        'style':'oblique'})
+    (axtwin if axtwin is not None else ax).add_artist(anchored_text)
+
+    ax.grid(True, which="major", axis="both", ls="-", color="black")
+    ax.grid(True, which="minor", axis="both", ls="-", color="gainsboro")
+
+    ax.set_xticks([0,20,50,100,500,1000,5000,10000,20000,50000,100000])
+
+    # X range: everything drawn, plus the standard plot's margin.
+    if x_low:
+        xmin, xmax = min(x_low), max(x_high)
+        if xmin > 0:  # Valid for log scale
+            log_xmin = np.log10(xmin)
+            log_xmax = np.log10(xmax)
+            log_range = log_xmax - log_xmin
+            margin = max(0.05 * log_range, 0.02)
+            ax.set_xlim(10**(log_xmin - margin), 10**(log_xmax + margin))
+
+    ax.xaxis.set_major_formatter(FuncFormatter(format_freq))
+
+    xlim = ax.get_xlim()
+    if xlim[0] > 0:  # Avoid log(0)
+        decades = np.log10(xlim[1] / xlim[0])
+        minor_fmt = ax.xaxis.get_minor_formatter()
+        if hasattr(minor_fmt, 'minor_thresholds'):
+            if decades < minor_fmt.minor_thresholds[0]:
+                ax.xaxis.set_minor_formatter(FuncFormatter(format_freq))
+
+    ax.set_title(settings["plot_info"] + "\n", fontsize=16)
+
+    if now is None:
+        now = datetime.now()
+
+    # Footer, placed as on a standard plot.
+    ax_height_inches = ax.get_position().height * fig.get_figheight()
+    y_in_axes_coords = -0.6 / ax_height_inches
+    trans = blended_transform_factory(fig.transFigure, ax.transAxes)
+
+    fig.text(0.125, y_in_axes_coords, settings["equip_info"], alpha=.75, fontsize=10,
+             ha='left', va='top', transform=trans)
+    fig.text(0.9, y_in_axes_coords, settings["author"], alpha=.75, fontsize=10,
+             ha='right', va='top', transform=trans)
+
+    if stamp is None:
+        stamp = stamp_text(now)
+
+    fig.text(.17, .118, stamp, fontsize=6)
+
+    return fig
+
+
+def comparison_plot(items, settings=None, now=None, stamp=None):
+    """
+    Draw a comparison and return its image.
+
+    In:  items, settings, now, stamp - as draw_comparison.
+    Out: {"png": the image's bytes}
+    """
+    fig = draw_comparison(items, settings, now=now, stamp=stamp)
+    try:
+        png = figure_png(fig)
+    finally:
+        close_figure(fig)
+    return {"png": png}
 
 
 def figure_png(fig):
