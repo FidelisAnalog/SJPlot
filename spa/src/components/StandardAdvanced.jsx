@@ -8,7 +8,6 @@ import AdvancedForm from './AdvancedForm.jsx';
 import PlotView from './PlotView.jsx';
 import { AUTOMATIC_SETTINGS, DEFAULT_PLOT_INFO } from '../config/testRecords.js';
 import { analyseFile, drawStandardPlot } from '../services/pyBridge.js';
-import { fileUrlFromAddress, clearFileFromAddress, fetchWavFromUrl } from '../services/remoteFile.js';
 
 const ONLY_WAV = 'Only WAV files are supported.\n\nFor measurement accuracy, this tool requires uncompressed WAV audio files.';
 
@@ -72,14 +71,17 @@ function advancedRequest(s, file0, file1) {
 }
 
 /**
- * The Standard and Advanced tabs. They share the first file and one copy of each setting.
- * @param {{ mode: 'standard'|'advanced', settings: object, onSettings: (s: object) => void,
- *           status: { pyReady: boolean, processing: boolean, begin: () => void, done: (text: string) => void, failed: (text: string) => void } }} props
+ * The Standard tab, or the Advanced tab: there is one of these for each. Each keeps its own
+ * files, its own settings, its own plot and its own error message. Only the author is shared.
+ * @param {{ mode: 'standard'|'advanced', active: boolean, settings: object, onSettings: (s: object) => void,
+ *           status: { pyReady: boolean, processing: boolean, begin: () => void, done: (text: string) => void, failed: (text: string) => void },
+ *           link: { note: string, file: {name: string, bytes: Uint8Array}|null, error: string } }} props
+ *        active: this tab is the one showing. link: a file named in the page's address.
  */
-export default function StandardAdvanced({ mode, settings, onSettings, status }) {
+export default function StandardAdvanced({ mode, active, settings, onSettings, status, link }) {
   const [file0, setFile0] = useState(null); // { name, bytes }
   const [file1, setFile1] = useState(null);
-  const [linkNote, setLinkNote] = useState('');
+  const linkNote = link.note;
   const [plot, setPlot] = useState(null);
   const [error, setError] = useState(null); // { message, traceback }
 
@@ -97,18 +99,9 @@ export default function StandardAdvanced({ mode, settings, onSettings, status })
     }).catch((e) => setError({ message: `Could not read the file: ${e?.message || e}` }));
   }, []);
 
-  // ?file=<address> loads that file as the first file. It is not analysed until Analyze is pressed.
-  useEffect(() => {
-    const fileUrl = fileUrlFromAddress();
-    if (!fileUrl) return;
-    setLinkNote('⏳ Loading file from URL...');
-    fetchWavFromUrl(fileUrl).then((file) => {
-      setFile0(file);
-      clearFileFromAddress();
-    }).catch((e) => {
-      setError({ message: e.message });
-    }).finally(() => setLinkNote(''));
-  }, []);
+  // A file named in the address arrives here once it has been fetched (see App.jsx).
+  useEffect(() => { if (link.file) setFile0(link.file); }, [link.file]);
+  useEffect(() => { if (link.error) setError({ message: link.error }); }, [link.error]);
 
   const analyse = useCallback(async () => {
     if (!file0) return;
@@ -165,7 +158,9 @@ export default function StandardAdvanced({ mode, settings, onSettings, status })
 
       <ErrorDisplay message={error?.message} traceback={error?.traceback} fileBytes={file0?.bytes} />
 
-      <PlotView plot={plot} plotInfo={settings.plotInfo} />
+      {/* Drawn only while this tab is the one showing: two of matplotlib's drawings in the page at
+          once would share element ids. The plot itself is kept, and is back when the tab is. */}
+      {active && <PlotView plot={plot} plotInfo={settings.plotInfo} />}
     </Box>
   );
 }

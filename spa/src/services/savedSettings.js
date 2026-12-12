@@ -1,47 +1,84 @@
 /**
- * The settings of the Standard and Advanced tabs, one copy of each, and the ones kept in the
- * browser between visits.
+ * Settings kept in the browser between visits.
+ *
+ * Each tab keeps its own: Standard and Advanced no longer share a title, equipment line, test
+ * record or plot style. The one thing all three tabs share is the author.
  */
-const STORAGE_KEY = 'sjplot_settings';
-
-export const DEFAULT_SETTINGS = {
-  plotInfo: '',
-  equipInfo: '',
-  author: '',
-  testRecord: 'STR100',
-  recordingType: 'withRIAA', // Standard only
-  plotStyle: 4,
-  extractSweeps: false,      // Advanced only, as are the rest
-  normalize: '1000',
-  startF: '',
-  endF: '',
-  normMode: 'relative',      // 'relative' | 'absolute'
-  riaaMode: 3,
-  riaaInverse: false,
+const KEYS = {
+  standard: 'sjplot_standard',
+  advanced: 'sjplot_advanced',
+  author: 'sjplot_author',
+  // The single shared copy an earlier build of this page saved. Read once, to start both tabs
+  // off with what was there; never written again.
+  earlier: 'sjplot_settings',
 };
 
-/** Kept between visits. The normalise frequency is not, as today. */
-const SAVED_KEYS = [
-  'plotInfo', 'equipInfo', 'author', 'testRecord', 'recordingType', 'plotStyle',
-  'extractSweeps', 'startF', 'endF', 'normMode', 'riaaMode', 'riaaInverse',
-];
+export const TAB_DEFAULTS = {
+  standard: {
+    plotInfo: '',
+    equipInfo: '',
+    testRecord: 'STR100',
+    recordingType: 'withRIAA',
+    plotStyle: 4,
+  },
+  advanced: {
+    plotInfo: '',
+    equipInfo: '',
+    testRecord: 'STR100',
+    plotStyle: 4,
+    extractSweeps: false,
+    normalize: '1000',
+    startF: '',
+    endF: '',
+    normMode: 'relative', // 'relative' | 'absolute'
+    riaaMode: 3,
+    riaaInverse: false,
+  },
+};
 
-export function loadSettings() {
-  const settings = { ...DEFAULT_SETTINGS };
+/** Not kept between visits: the normalise frequency, as today. */
+const NOT_SAVED = ['normalize'];
+
+function read(key) {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-    for (const key of SAVED_KEYS) {
-      if (key in saved && typeof saved[key] === typeof DEFAULT_SETTINGS[key]) settings[key] = saved[key];
-    }
-  } catch { /* nothing saved, or storage is unavailable */ }
+    return JSON.parse(localStorage.getItem(key) || 'null');
+  } catch {
+    return null; // nothing saved, or storage is unavailable
+  }
+}
+
+function write(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch { /* storage is unavailable */ }
+}
+
+/** @param {'standard'|'advanced'} tab */
+export function loadTabSettings(tab) {
+  const defaults = TAB_DEFAULTS[tab];
+  const settings = { ...defaults };
+  const saved = read(KEYS[tab]) ?? read(KEYS.earlier) ?? {};
+  for (const key of Object.keys(defaults)) {
+    if (!NOT_SAVED.includes(key) && typeof saved[key] === typeof defaults[key]) settings[key] = saved[key];
+  }
   return settings;
 }
 
-export function saveSettings(settings) {
-  try {
-    const kept = Object.fromEntries(SAVED_KEYS.map((key) => [key, settings[key]]));
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(kept));
-  } catch { /* storage is unavailable */ }
+/** @param {'standard'|'advanced'} tab */
+export function saveTabSettings(tab, settings) {
+  const kept = Object.keys(TAB_DEFAULTS[tab]).filter((key) => !NOT_SAVED.includes(key));
+  write(KEYS[tab], Object.fromEntries(kept.map((key) => [key, settings[key]])));
+}
+
+export function loadAuthor() {
+  const saved = read(KEYS.author);
+  if (typeof saved === 'string') return saved;
+  const earlier = read(KEYS.earlier);
+  return typeof earlier?.author === 'string' ? earlier.author : '';
+}
+
+export function saveAuthor(author) {
+  write(KEYS.author, author);
 }
 
 /**

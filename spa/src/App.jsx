@@ -5,7 +5,10 @@ import StandardAdvanced from './components/StandardAdvanced.jsx';
 import Explorer from './components/Explorer.jsx';
 import Footer from './components/Footer.jsx';
 import { initPyBridge, onStatus } from './services/pyBridge.js';
-import { loadSettings, saveSettings } from './services/savedSettings.js';
+import {
+  loadTabSettings, saveTabSettings, loadAuthor, saveAuthor,
+} from './services/savedSettings.js';
+import { fileUrlFromAddress, clearFileFromAddress, fetchWavFromUrl } from './services/remoteFile.js';
 
 const STATUS_COLOURS = { ok: 'success.main', error: 'error.main' };
 // Tab text halfway between MUI's usual 0.875rem and one and a half times that.
@@ -19,15 +22,18 @@ function StatusDot({ state }) {
 
 export default function App() {
   const [tab, setTab] = useState('standard');
-  const [settings, setSettings] = useState(loadSettings);
+  // Each tab keeps its own settings. The author is the one setting all three share.
+  const [standard, setStandard] = useState(() => loadTabSettings('standard'));
+  const [advanced, setAdvanced] = useState(() => loadTabSettings('advanced'));
+  const [author, setAuthor] = useState(loadAuthor);
+  // A file named in the address (?file=...), fetched once and handed to Standard and to Advanced.
+  const [link, setLink] = useState({ note: '', file: null, error: '' });
   const [pyReady, setPyReady] = useState(false);
   const [statusText, setStatusText] = useState('Loading Python runtime...');
   const [statusState, setStatusState] = useState('loading'); // loading | ok | error
   const [processing, setProcessing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const statusRef = useRef(null);
-  const lastStandardTab = useRef('standard');
-  if (tab !== 'explorer') lastStandardTab.current = tab;
 
   useEffect(() => {
     onStatus((message) => {
@@ -45,7 +51,30 @@ export default function App() {
     });
   }, []);
 
-  useEffect(() => { saveSettings(settings); }, [settings]);
+  useEffect(() => { saveTabSettings('standard', standard); }, [standard]);
+  useEffect(() => { saveTabSettings('advanced', advanced); }, [advanced]);
+  useEffect(() => { saveAuthor(author); }, [author]);
+
+  // ?file=<address> loads that file as the first file. It is not analysed until Analyze is pressed.
+  useEffect(() => {
+    const fileUrl = fileUrlFromAddress();
+    if (!fileUrl) return;
+    setLink({ note: '⏳ Loading file from URL...', file: null, error: '' });
+    fetchWavFromUrl(fileUrl).then((file) => {
+      setLink({ note: '', file, error: '' });
+      clearFileFromAddress();
+    }).catch((e) => setLink({ note: '', file: null, error: e.message }));
+  }, []);
+
+  /** A tab's own settings with the shared author folded in, and the way to change them. */
+  const withAuthor = (own, setOwn) => ({
+    settings: { ...own, author },
+    onSettings: (next) => {
+      const { author: nextAuthor, ...rest } = next;
+      setAuthor(nextAuthor);
+      setOwn(rest);
+    },
+  });
 
   const status = useMemo(() => ({
     pyReady,
@@ -76,12 +105,16 @@ export default function App() {
         <Tab value="explorer" label="Explorer" disabled={processing} sx={TAB_SX} />
       </Tabs>
 
-      {/* Both stay in the page, so neither loses its files or its result when the other is shown. */}
-      <Box sx={{ display: tab === 'explorer' ? 'none' : 'block' }}>
-        <StandardAdvanced mode={tab === 'explorer' ? lastStandardTab.current : tab} settings={settings} onSettings={setSettings} status={status} />
+      {/* All three stay in the page, each with its own files, settings and result, so none loses
+          anything when another is shown. */}
+      <Box sx={{ display: tab === 'standard' ? 'block' : 'none' }}>
+        <StandardAdvanced mode="standard" active={tab === 'standard'} status={status} link={link} {...withAuthor(standard, setStandard)} />
+      </Box>
+      <Box sx={{ display: tab === 'advanced' ? 'block' : 'none' }}>
+        <StandardAdvanced mode="advanced" active={tab === 'advanced'} status={status} link={link} {...withAuthor(advanced, setAdvanced)} />
       </Box>
       <Box sx={{ display: tab === 'explorer' ? 'block' : 'none' }}>
-        <Explorer status={status} active={tab === 'explorer'} settings={settings} onSettings={setSettings} />
+        <Explorer status={status} active={tab === 'explorer'} settings={{ author }} onSettings={(next) => setAuthor(next.author)} />
       </Box>
 
       <Footer />
