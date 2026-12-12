@@ -21,6 +21,22 @@ const CHANNEL_NAMES = { L: 'Left', R: 'Right' };
 const STATUS_TEXT = { queued: 'queued…', reading: 'reading…', analysing: 'analysing…' };
 const SHRINK = { inputLabel: { shrink: true } };
 
+/**
+ * The engine cuts each curve at the point nearest the start frequency, which for a harmonic curve
+ * can be a point just below it. Here nothing below the start frequency is kept, so the screen, the
+ * CSV and the image all begin where the box says.
+ */
+function fromStart(curves, startF) {
+  if (!startF) return curves;
+  const cut = { ...curves };
+  for (const { name } of CURVES) {
+    const first = curves[name].f.findIndex((f) => f >= startF);
+    const from = first === -1 ? curves[name].f.length : first;
+    cut[name] = { f: curves[name].f.slice(from), db: curves[name].db.slice(from) };
+  }
+  return cut;
+}
+
 function statusLine(file) {
   if (file.status === 'error') return file.error;
   if (file.status !== 'done') return STATUS_TEXT[file.status] || '';
@@ -93,7 +109,7 @@ export default function Explorer({ status, active }) {
   const [files, setFiles] = useState([]);
   const [source, setSource] = useState({ kind: 'recording', testRecord: 'STR100', recordingType: 'withRIAA' });
   const [view, setView] = useState({
-    smoothing: 0.5, normMode: 'same_point', normalize: '1000', endF: '20000', plotInfo: '', equipInfo: '', author: '',
+    smoothing: 0.5, normMode: 'same_point', normalize: '1000', startF: '1000', endF: '20000', plotInfo: '', equipInfo: '', author: '',
   });
   const [pickedReference, setPickedReference] = useState(null);
   const [finished, setFinished] = useState({}); // curve set key -> finished curves
@@ -162,6 +178,7 @@ export default function Explorer({ status, active }) {
   const referenceKey = visibleKeys.includes(pickedReference) ? pickedReference : (visibleKeys[0] ?? null);
 
   const normalize = /^\s*\d+\s*$/.test(view.normalize) ? parseInt(view.normalize, 10) : null;
+  const startF = String(view.startF).trim() === '' ? null : parseInt(view.startF, 10);
   const endF = String(view.endF).trim() === '' ? null : parseInt(view.endF, 10);
 
   // Changing smoothing or normalising finishes the curves again. Showing and hiding does not.
@@ -172,10 +189,10 @@ export default function Explorer({ status, active }) {
     if (normalize === null) { setError({ message: 'Normalize (Hz) needs a whole number, for example 1000.' }); return; }
     let stale = false;
     finishCurves(allSets.map((set) => set.result), {
-      smoothing: view.smoothing, normalize, normalize_mode: view.normMode, reference: referenceIndex, start_f: null, end_f: endF,
+      smoothing: view.smoothing, normalize, normalize_mode: view.normMode, reference: referenceIndex, start_f: startF, end_f: endF,
     }).then((curves) => {
       if (stale) return;
-      setFinished(Object.fromEntries(allSets.map((set, i) => [set.key, curves[i]])));
+      setFinished(Object.fromEntries(allSets.map((set, i) => [set.key, fromStart(curves[i], startF)])));
       setError(null);
     }).catch((e) => {
       if (!stale) setError({ message: String(e?.message || e), traceback: e?.traceback || '' });
@@ -183,7 +200,7 @@ export default function Explorer({ status, active }) {
     return () => { stale = true; };
     // allSets is stood in for by resultsKey: the Results themselves never change once analysed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resultsKey, view.smoothing, view.normMode, normalize, endF, referenceIndex]);
+  }, [resultsKey, view.smoothing, view.normMode, normalize, startF, endF, referenceIndex]);
 
   const shown = useMemo(
     () => shownSets(files, finished, referenceKey, referenceMode),
@@ -202,7 +219,7 @@ export default function Explorer({ status, active }) {
       const drawn = await drawComparisonPlot(items, {
         plot_info: view.plotInfo || 'Comparison', equip_info: view.equipInfo || DEFAULT_EQUIP_INFO, author: view.author,
         normalize, normalize_mode: view.normMode, reference: Math.max(0, drawable.findIndex((entry) => entry.isReference)),
-        start_f: null, end_f: endF, smoothing: view.smoothing,
+        start_f: startF, end_f: endF, smoothing: view.smoothing,
       });
       downloadUrl(`data:image/png;base64,${drawn.png}`, `${base}.png`);
       status.done('Ready');
@@ -282,14 +299,15 @@ export default function Explorer({ status, active }) {
             <Typography variant="caption" color="text.secondary">Below 1 kHz is hidden while smoothing is above Standard.</Typography>
           )}
         </Box>
-        <Box sx={{ ...GRID, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' } }}>
+        <Box sx={{ ...GRID, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: '2fr 1fr 1fr 1fr' } }}>
           <TextField {...field} select label="Normalization Mode" value={view.normMode} onChange={setViewField('normMode')}>
             <MenuItem value="same_point">Every curve at the same point</MenuItem>
             <MenuItem value="reference">Against one reference curve</MenuItem>
             <MenuItem value="balance">Channel balance (right against its left)</MenuItem>
           </TextField>
           <TextField {...field} type="number" label="Normalize (Hz)" value={view.normalize} onChange={setViewField('normalize')} />
-          <TextField {...field} type="number" label="End Frequency (Hz)" value={view.endF} onChange={setViewField('endF')} slotProps={SHRINK} />
+          <TextField {...field} type="number" label="Start Frequency (Hz)" placeholder="Blank: all of it" value={view.startF} onChange={setViewField('startF')} slotProps={SHRINK} />
+          <TextField {...field} type="number" label="End Frequency (Hz)" placeholder="Blank: all of it" value={view.endF} onChange={setViewField('endF')} slotProps={SHRINK} />
         </Box>
       </Paper>
 
