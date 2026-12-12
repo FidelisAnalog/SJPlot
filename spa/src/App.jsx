@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { Box, CircularProgress, Tab, Tabs, Typography } from '@mui/material';
 import ErrorDisplay from './components/ErrorDisplay.jsx';
 import StandardAdvanced from './components/StandardAdvanced.jsx';
+import Explorer from './components/Explorer.jsx';
 import Footer from './components/Footer.jsx';
 import { initPyBridge, onStatus } from './services/pyBridge.js';
 import { loadSettings, saveSettings } from './services/savedSettings.js';
@@ -23,6 +24,8 @@ export default function App() {
   const [processing, setProcessing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const statusRef = useRef(null);
+  const lastStandardTab = useRef('standard');
+  if (tab !== 'explorer') lastStandardTab.current = tab;
 
   useEffect(() => {
     onStatus((message) => {
@@ -68,9 +71,16 @@ export default function App() {
       <Tabs value={tab} onChange={(e, value) => setTab(value)} sx={{ borderBottom: 1, borderColor: 'divider' }}>
         <Tab value="standard" label="Standard" disabled={processing} sx={{ textTransform: 'none' }} />
         <Tab value="advanced" label="Advanced" disabled={processing} sx={{ textTransform: 'none' }} />
+        <Tab value="explorer" label="Compare" disabled={processing} sx={{ textTransform: 'none' }} />
       </Tabs>
 
-      <StandardAdvanced mode={tab} settings={settings} onSettings={setSettings} status={status} />
+      {/* Both stay in the page, so neither loses its files or its result when the other is shown. */}
+      <Box sx={{ display: tab === 'explorer' ? 'none' : 'block' }}>
+        <StandardAdvanced mode={tab === 'explorer' ? lastStandardTab.current : tab} settings={settings} onSettings={setSettings} status={status} />
+      </Box>
+      <Box sx={{ display: tab === 'explorer' ? 'block' : 'none' }}>
+        <Explorer status={status} active={tab === 'explorer'} />
+      </Box>
 
       <Footer />
     </Box>

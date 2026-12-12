@@ -11,6 +11,7 @@
  *
  * The script fetches the engine from python/SJPlot.py next to itself.
  */
+import { restoreHostGlobals } from './embed/hostGlobals.js'; // must stay first
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { configureRuntime } from './config/runtime.js';
@@ -19,6 +20,8 @@ import App from './App.jsx';
 
 // Only available while the script is first running, so it is read here and not inside mount().
 const SCRIPT_URL = document.currentScript?.src || '';
+
+restoreHostGlobals();
 
 let active = null;
 

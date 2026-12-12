@@ -100,6 +100,25 @@ async def _sj_analyse_file(js_bytes, settings_json):
         _gc.collect()
 
 
+def _sj_finish(results_json, settings_json):
+    try:
+        finished = _sj.finish_all(_json.loads(results_json), _json.loads(settings_json))
+        return _json.dumps({"ok": finished}, default=float)
+    except Exception as error:
+        return _sj_fail(error)
+
+
+async def _sj_comparison_plot(items_json, settings_json):
+    try:
+        await _sj_status("Drawing")
+        out = _sj.comparison_plot(_json.loads(items_json), _json.loads(settings_json))
+        return _json.dumps({"ok": {"png": _b64.b64encode(out["png"]).decode()}})
+    except Exception as error:
+        return _sj_fail(error)
+    finally:
+        _gc.collect()
+
+
 async def _sj_standard_plot(results_json, settings_json):
     try:
         await _sj_status("Drawing")
@@ -206,4 +225,24 @@ export function analyseFile(bytes, fileSettings) {
  */
 export function drawStandardPlot(results, settings) {
   return call('_sj_standard_plot', JSON.stringify(results), JSON.stringify(settings));
+}
+
+/**
+ * Finish curves: smooth, normalise and cut them to the range.
+ * @param {object[]} results Results, all of them, shown or not.
+ * @param {object} settings Smoothing and normalising settings (see SETTINGS_DEFAULTS in SJPlot.py).
+ * @returns {Promise<object[]>} Finished results, in the same order.
+ */
+export function finishCurves(results, settings) {
+  return call('_sj_finish', JSON.stringify(results), JSON.stringify(settings));
+}
+
+/**
+ * Draw a comparison image.
+ * @param {object[]} items Finished results, each with "colour" (a number) and "show" (curve names).
+ * @param {object} settings
+ * @returns {Promise<{png: string}>} png is base64.
+ */
+export function drawComparisonPlot(items, settings) {
+  return call('_sj_comparison_plot', JSON.stringify(items), JSON.stringify(settings));
 }

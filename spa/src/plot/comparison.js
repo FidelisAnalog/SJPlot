@@ -1,0 +1,67 @@
+/**
+ * Shared by the explorer's on-screen plot, its CSV and its image request: which curves are shown,
+ * what they are called, and how they are drawn.
+ */
+
+/** matplotlib's ten default colours, in matplotlib's order. An eleventh curve set repeats the first. */
+export const COLOURS = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf'];
+export const colourOf = (number) => COLOURS[number % COLOURS.length];
+
+export const CURVES = [
+  { name: 'response', label: 'Response', suffix: '' },
+  { name: 'crosstalk', label: 'Crosstalk', suffix: ' crosstalk' },
+  { name: 'h2', label: '2nd', suffix: ' 2nd harmonic' },
+  { name: 'h3', label: '3rd', suffix: ' 3rd harmonic' },
+];
+
+/** Smoothing choices: the filter's cutoff. Smaller is heavier. 0.5 is the standard plot's. */
+export const SMOOTHING_CHOICES = [
+  { value: 0.5, label: 'Standard' },
+  { value: 0.25, label: '×2' },
+  { value: 0.125, label: '×4' },
+  { value: 0.0417, label: '×12' },
+];
+
+/**
+ * The curve sets being shown, in file order, each with its legend label.
+ * "L" or "R" is added when both channels of one recording are shown; "(ref)" marks the reference.
+ * @returns {{ key, file, set, label, isReference }[]}
+ */
+export function shownSets(files, finished, referenceKey, referenceMode) {
+  const shown = [];
+  for (const file of files) {
+    if (file.status !== 'done') continue;
+    const visible = file.sets.filter((set) => set.visible && finished[set.key]);
+    for (const set of visible) {
+      let label = file.label || '(unnamed)';
+      if (set.channel && visible.length > 1) label += ` ${set.channel}`;
+      const isReference = referenceMode && set.key === referenceKey;
+      if (isReference) label += ' (ref)';
+      shown.push({ key: set.key, file, set, label, isReference, curves: finished[set.key] });
+    }
+  }
+  return shown;
+}
+
+/** The curves of a shown set that are switched on and have points. */
+export function shownCurves(entry) {
+  return CURVES.filter((curve) => entry.set.show[curve.name] && entry.curves[curve.name].f.length > 0);
+}
+
+/** One CSV: a frequency column, then one column per curve shown, headed by its legend label. */
+export function comparisonCsv(shown) {
+  const columns = [];
+  for (const entry of shown) {
+    for (const curve of shownCurves(entry)) {
+      const data = entry.curves[curve.name];
+      columns.push({ head: entry.label + curve.suffix, values: new Map(data.f.map((f, i) => [f, data.db[i]])) });
+    }
+  }
+  const freqs = [...new Set(columns.flatMap((column) => [...column.values.keys()]))].sort((a, b) => a - b);
+  const cell = (text) => (/[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
+  const lines = [['Frequency', ...columns.map((column) => column.head)].map(cell).join(',')];
+  for (const f of freqs) {
+    lines.push([String(Math.round(f)), ...columns.map((column) => (column.values.has(f) ? column.values.get(f).toFixed(2) : ''))].join(','));
+  }
+  return `${lines.join('\r\n')}\r\n`;
+}
