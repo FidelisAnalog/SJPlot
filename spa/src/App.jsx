@@ -1,12 +1,10 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { Box, Button, CircularProgress, Paper, Typography } from '@mui/material';
-import { PlayArrow } from '@mui/icons-material';
-import FileInput from './components/FileInput.jsx';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { Box, CircularProgress, Tab, Tabs, Typography } from '@mui/material';
 import ErrorDisplay from './components/ErrorDisplay.jsx';
-import StandardForm from './components/StandardForm.jsx';
-import PlotView from './components/PlotView.jsx';
-import { AUTOMATIC_SETTINGS, DEFAULT_PLOT_INFO, DEFAULT_EQUIP_INFO } from './config/testRecords.js';
-import { initPyBridge, onStatus, analyseFile, drawStandardPlot } from './services/pyBridge.js';
+import StandardAdvanced from './components/StandardAdvanced.jsx';
+import Footer from './components/Footer.jsx';
+import { initPyBridge, onStatus } from './services/pyBridge.js';
+import { loadSettings, saveSettings } from './services/savedSettings.js';
 
 const STATUS_COLOURS = { ok: 'success.main', error: 'error.main' };
 
@@ -16,45 +14,14 @@ function StatusDot({ state }) {
   );
 }
 
-/** What Standard sends: the defaults, sweeps always extracted, always normalised at 1 kHz. */
-function standardRequest(form, fileName) {
-  const automatic = AUTOMATIC_SETTINGS[form.testRecord];
-  const riaa = automatic[form.recordingType];
-  return {
-    file: {
-      id: 0,
-      name: fileName,
-      kind: 'recording',
-      test_record: form.testRecord,
-      riaa_mode: riaa.mode,
-      riaa_inverse: riaa.inverse,
-    },
-    settings: {
-      plot_info: form.plotInfo || DEFAULT_PLOT_INFO,
-      equip_info: form.equipInfo || DEFAULT_EQUIP_INFO,
-      author: form.author,
-      plot_style: Number(form.plotStyle),
-      normalize: 1000,
-      normalize_mode: 'balance',
-      start_f: null,
-      end_f: automatic.end_f,
-      smoothing: 0.5,
-    },
-  };
-}
-
 export default function App() {
+  const [tab, setTab] = useState('standard');
+  const [settings, setSettings] = useState(loadSettings);
   const [pyReady, setPyReady] = useState(false);
   const [statusText, setStatusText] = useState('Loading Python runtime...');
   const [statusState, setStatusState] = useState('loading'); // loading | ok | error
   const [processing, setProcessing] = useState(false);
-  const [file, setFile] = useState(null); // { name, bytes }
-  const [form, setForm] = useState({
-    plotInfo: '', equipInfo: '', testRecord: 'STR100', recordingType: 'withRIAA', plotStyle: 4, author: '',
-  });
-  const [plot, setPlot] = useState(null);
-  const [plotInfo, setPlotInfo] = useState('');
-  const [error, setError] = useState(null); // { message, traceback }
+  const [loadError, setLoadError] = useState('');
   const statusRef = useRef(null);
 
   useEffect(() => {
@@ -69,49 +36,19 @@ export default function App() {
     }).catch((e) => {
       setStatusState('error');
       setStatusText('Python did not load');
-      setError({ message: String(e?.message || e), traceback: '' });
+      setLoadError(String(e?.message || e));
     });
   }, []);
 
-  const handleFile = useCallback((chosen) => {
-    // Choosing a file clears the last result.
-    setPlot(null);
-    setError(null);
-    if (!chosen.name.toLowerCase().endsWith('.wav')) {
-      setError({ message: 'Only WAV files are supported.\n\nFor measurement accuracy, this tool requires uncompressed WAV audio files.' });
-      return;
-    }
-    chosen.arrayBuffer().then((buffer) => {
-      setFile({ name: chosen.name, bytes: new Uint8Array(buffer) });
-    }).catch((e) => setError({ message: `Could not read the file: ${e?.message || e}` }));
-  }, []);
+  useEffect(() => { saveSettings(settings); }, [settings]);
 
-  const analyse = useCallback(async () => {
-    if (!file) return;
-    const started = performance.now();
-    const request = standardRequest(form, file.name);
-    setPlot(null);
-    setError(null);
-    setProcessing(true);
-    setStatusState('loading');
-    try {
-      const results = await analyseFile(file.bytes, request.file);
-      const drawn = await drawStandardPlot(results, request.settings);
-      setPlot(drawn);
-      setPlotInfo(form.plotInfo);
-      setStatusState('ok');
-      const seconds = ((performance.now() - started) / 1000).toFixed(1);
-      setStatusText(`Analysis complete (${seconds} s)`);
-    } catch (e) {
-      setStatusState('error');
-      setStatusText('Analysis failed');
-      setError({ message: String(e?.message || e), traceback: e?.traceback || '' });
-    } finally {
-      setProcessing(false);
-    }
-  }, [file, form]);
-
-  const busy = processing || !pyReady;
+  const status = useMemo(() => ({
+    pyReady,
+    processing,
+    begin() { setProcessing(true); setStatusState('loading'); },
+    done(text) { setProcessing(false); setStatusState('ok'); setStatusText(text); },
+    failed(text) { setProcessing(false); setStatusState('error'); setStatusText(text); },
+  }), [pyReady, processing]);
 
   return (
     <Box sx={{ maxWidth: 1100, mx: 'auto', px: { xs: 1.5, sm: 0 }, pb: 6, display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -126,26 +63,16 @@ export default function App() {
         <Typography ref={statusRef} variant="body2" color="text.secondary">{statusText}</Typography>
       </Box>
 
-      <FileInput fileName={file?.name} onFileSelected={handleFile} disabled={processing} />
+      <ErrorDisplay message={loadError} />
 
-      <Paper sx={{ p: 2 }}>
-        <StandardForm values={form} onChange={setForm} disabled={processing} />
-      </Paper>
+      <Tabs value={tab} onChange={(e, value) => setTab(value)} sx={{ borderBottom: 1, borderColor: 'divider' }}>
+        <Tab value="standard" label="Standard" disabled={processing} sx={{ textTransform: 'none' }} />
+        <Tab value="advanced" label="Advanced" disabled={processing} sx={{ textTransform: 'none' }} />
+      </Tabs>
 
-      <Button
-        variant="contained"
-        size="large"
-        startIcon={<PlayArrow />}
-        disabled={busy || !file}
-        onClick={analyse}
-        sx={{ textTransform: 'none' }}
-      >
-        {pyReady ? 'Analyze Audio' : 'Loading Python...'}
-      </Button>
+      <StandardAdvanced mode={tab} settings={settings} onSettings={setSettings} status={status} />
 
-      <ErrorDisplay message={error?.message} traceback={error?.traceback} />
-
-      <PlotView plot={plot} plotInfo={plotInfo} />
+      <Footer />
     </Box>
   );
 }

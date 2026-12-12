@@ -1,7 +1,9 @@
-import { useMemo } from 'react';
-import { Box, IconButton, Paper, Tooltip } from '@mui/material';
-import { Download } from '@mui/icons-material';
+import { useMemo, useState } from 'react';
+import { Box, Button, IconButton, Link, Paper, Tooltip, Typography } from '@mui/material';
+import { ContentCopy, Download } from '@mui/icons-material';
 import { themableSvg } from '../plot/themeSvg.js';
+import { copyImage, downloadUrl } from '../services/clipboard.js';
+import { CONTRIBUTE_URL } from '../config/testRecords.js';
 
 /**
  * Dark values for the plot's colour roles (see plot/themeSvg.js). First try; expect to change.
@@ -21,57 +23,91 @@ const DARK_ROLES = {
   '--plot-right-h3': '#ffe45c',
 };
 
-/** File name for the PNG: the title with " / " as "_", or SJPlot if the title is blank. */
-export function plotFileName(plotInfo, extension) {
-  const base = (plotInfo || 'SJPlot').replace(/ \/ /g, '_').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
-  return `${base}.${extension}`;
+/** Base of the download names: the title with " / " as "_", or SJPlot if the title is blank. */
+export function fileNameBase(plotInfo) {
+  return (plotInfo || 'SJPlot').replace(/ \/ /g, '_').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
 }
 
-function downloadDataUrl(href, fileName) {
-  const link = document.createElement('a');
-  link.href = href;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-}
+const csvUrl = (text) => `data:text/csv;charset=utf-8,${encodeURIComponent(text)}`;
 
 /**
- * The standard plot on the dark page: matplotlib's vector drawing, recoloured. Only one of these
- * may be in the page at a time, because matplotlib gives every figure the same element ids.
- * The download is the white PNG.
+ * The result of a standard run: the plot on the dark page (matplotlib's vector drawing,
+ * recoloured), copy and download of the white PNG, and the CSV download.
+ * Only one of these may be in the page at a time, because matplotlib gives every figure the
+ * same element ids.
  */
 export default function PlotView({ plot, plotInfo }) {
   const markup = useMemo(() => (plot ? { __html: themableSvg(plot.svg) } : null), [plot]);
+  const [notice, setNotice] = useState('');
   if (!plot) return null;
 
+  const pngUrl = `data:image/png;base64,${plot.png}`;
+  const base = fileNameBase(plotInfo);
+
+  const copy = () => {
+    setNotice('');
+    copyImage(fetch(pngUrl).then((r) => r.blob()))
+      .then(() => setNotice('Copied'))
+      .catch((e) => setNotice(e.message));
+  };
+
+  const downloadCsv = () => {
+    if (plot.csv.length > 1) {
+      // Two curve sets: left and right, a moment apart so the browser accepts both.
+      downloadUrl(csvUrl(plot.csv[0]), `${base}_L.csv`);
+      setTimeout(() => downloadUrl(csvUrl(plot.csv[1]), `${base}_R.csv`), 100);
+    } else {
+      downloadUrl(csvUrl(plot.csv[0]), `${base}.csv`);
+    }
+  };
+
+  const buttonSx = { bgcolor: 'background.default', '&:hover': { bgcolor: 'action.selected' } };
+
   return (
-    <Paper sx={{ position: 'relative', overflow: 'hidden' }}>
-      <Box sx={{ position: 'absolute', top: 8, right: 8, display: 'flex', gap: 0.5 }}>
-        <Tooltip title="Download plot as PNG">
-          <IconButton
-            size="small"
-            aria-label="Download plot as PNG"
-            onClick={() => downloadDataUrl(`data:image/png;base64,${plot.png}`, plotFileName(plotInfo, 'png'))}
-            sx={{ bgcolor: 'background.default' }}
-          >
-            <Download fontSize="small" />
-          </IconButton>
-        </Tooltip>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <Paper sx={{ p: 1.5, textAlign: 'center', border: 1, borderColor: 'primary.dark' }}>
+        <Typography variant="body2">
+          📚 Help build the community! Consider{' '}
+          <Link href={CONTRIBUTE_URL} target="_blank" rel="noopener">
+            contributing your measurements to the Phono Cartridge Library at ASR
+          </Link>
+        </Typography>
+      </Paper>
+
+      <Paper sx={{ position: 'relative', overflow: 'hidden' }}>
+        <Box sx={{ position: 'absolute', top: 8, right: 8, display: 'flex', alignItems: 'center', gap: 0.5 }}>
+          {notice && <Typography variant="caption" sx={{ px: 1, bgcolor: 'background.default', borderRadius: 1 }}>{notice}</Typography>}
+          <Tooltip title="Copy plot to clipboard">
+            <IconButton size="small" aria-label="Copy plot to clipboard" onClick={copy} sx={buttonSx}>
+              <ContentCopy fontSize="small" />
+            </IconButton>
+          </Tooltip>
+          <Tooltip title="Download plot as PNG">
+            <IconButton size="small" aria-label="Download plot as PNG" onClick={() => downloadUrl(pngUrl, `${base}.png`)} sx={buttonSx}>
+              <Download fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        </Box>
+        <Box
+          className="sjplot-plot"
+          dangerouslySetInnerHTML={markup}
+          sx={{
+            ...DARK_ROLES,
+            lineHeight: 0,
+            '& svg': { width: '100%', height: 'auto', display: 'block' },
+            // matplotlib's own rule, kept to the plot.
+            '& svg *': { strokeLinejoin: 'round', strokeLinecap: 'butt' },
+            // Black lettering carries no colour of its own in the drawing.
+            '& svg g[id^="text_"]': { fill: 'var(--plot-ink, #000000)' },
+          }}
+        />
+      </Paper>
+
+      <Box sx={{ textAlign: 'center' }}>
+        <Button size="small" variant="outlined" startIcon={<Download />} onClick={downloadCsv} sx={{ textTransform: 'none' }}>
+          Download Plot CSV
+        </Button>
       </Box>
-      <Box
-        className="sjplot-plot"
-        dangerouslySetInnerHTML={markup}
-        sx={{
-          ...DARK_ROLES,
-          lineHeight: 0,
-          '& svg': { width: '100%', height: 'auto', display: 'block' },
-          // matplotlib's own rule, kept to the plot.
-          '& svg *': { strokeLinejoin: 'round', strokeLinecap: 'butt' },
-          // Black lettering carries no colour of its own in the drawing.
-          '& svg g[id^="text_"]': { fill: 'var(--plot-ink, #000000)' },
-        }}
-      />
-    </Paper>
+    </Box>
   );
 }

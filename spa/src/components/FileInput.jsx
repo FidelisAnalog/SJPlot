@@ -1,13 +1,16 @@
 import { useState, useCallback, useRef } from 'react';
 import { Paper, Typography, Button, Box } from '@mui/material';
-import { CloudUpload, FolderOpen } from '@mui/icons-material';
+import { CloudUpload, FolderOpen, Close } from '@mui/icons-material';
 
 /**
  * Drop area and click-to-browse for one WAV file.
  *   No file yet: a large drop area.
  *   File chosen: the same area, short, showing the file's name and a "Choose file" button.
+ * @param {{ title?: string, fileName?: string, note?: string, onFileSelected: (file: File) => void,
+ *           onClear?: () => void, disabled?: boolean }} props
+ *        note: shown in place of the file name, e.g. while a file loads from a link.
  */
-export default function FileInput({ fileName, onFileSelected, disabled }) {
+export default function FileInput({ title, fileName, note, onFileSelected, onClear, disabled }) {
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef(null);
 
@@ -41,6 +44,8 @@ export default function FileInput({ fileName, onFileSelected, disabled }) {
     e.target.value = '';
   }, [onFileSelected]);
 
+  const shown = note || fileName;
+
   return (
     <Paper
       elevation={2}
@@ -49,12 +54,13 @@ export default function FileInput({ fileName, onFileSelected, disabled }) {
       onDragLeave={handleDragLeave}
       onClick={handleClick}
       sx={{
+        flex: 1,
         display: 'flex',
-        flexDirection: fileName ? 'row' : 'column',
+        flexDirection: 'column',
         justifyContent: 'center',
         alignItems: 'center',
-        gap: fileName ? 2 : 0,
-        minHeight: fileName ? 72 : 180,
+        gap: 1,
+        minHeight: shown ? 72 : 160,
         p: 2,
         textAlign: 'center',
         cursor: disabled ? 'default' : 'pointer',
@@ -64,20 +70,29 @@ export default function FileInput({ fileName, onFileSelected, disabled }) {
         transition: 'border-color 0.2s, background-color 0.2s',
       }}
     >
-      {fileName ? (
-        <>
-          <Typography sx={{ overflowWrap: 'anywhere' }}>{fileName}</Typography>
-          <Button size="small" startIcon={<FolderOpen />} disabled={disabled} sx={{ textTransform: 'none', flexShrink: 0 }}>
-            Choose file
-          </Button>
-        </>
+      {title && <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 600 }}>{title}</Typography>}
+      {shown ? (
+        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center', gap: 1.5 }}>
+          <Typography sx={{ overflowWrap: 'anywhere' }}>{shown}</Typography>
+          {!note && (
+            <Button size="small" startIcon={<FolderOpen />} disabled={disabled} sx={{ textTransform: 'none', flexShrink: 0 }}>
+              Choose file
+            </Button>
+          )}
+          {!note && onClear && (
+            <Button
+              size="small" color="error" startIcon={<Close />} disabled={disabled}
+              onClick={(e) => { e.stopPropagation(); onClear(); }}
+              sx={{ textTransform: 'none', flexShrink: 0 }}
+            >
+              Clear File
+            </Button>
+          )}
+        </Box>
       ) : (
         <Box>
-          <CloudUpload sx={{ fontSize: 48, color: 'text.secondary', mb: 1 }} />
+          <CloudUpload sx={{ fontSize: 40, color: 'text.secondary', mb: 0.5 }} />
           <Typography color="text.secondary">Drop a WAV file here, or click to browse</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, fontSize: '0.8rem' }}>
-            A recording of the test record's sweep bands
-          </Typography>
         </Box>
       )}
       <input ref={inputRef} type="file" accept=".wav" style={{ display: 'none' }} onChange={handleFileChange} />

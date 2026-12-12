@@ -50,3 +50,14 @@ export const AUTOMATIC_SETTINGS = {
 
 export const DEFAULT_PLOT_INFO = 'Cart / Load / Record';
 export const DEFAULT_EQUIP_INFO = 'Arm -> Phonostage -> ADC';
+
+export const RIAA_MODES = [
+  { value: 0, label: 'None' },
+  { value: 1, label: 'Bass Only' },
+  { value: 2, label: 'Treble Only' },
+  { value: 3, label: 'Both' },
+];
+
+export const CONTRIBUTE_URL = 'https://www.audiosciencereview.com/forum/index.php?threads/introducing-the-phono-cartridge-measurement-library.46108/post-1643772';
+export const HELP_URL = 'https://www.audiosciencereview.com/forum/index.php?threads/phono-cartridge-response-measurement-script.41148/post-1453821';
+export const REPO_URL = 'https://github.com/FidelisAnalog/SJPlot';
