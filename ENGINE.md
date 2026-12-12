@@ -18,8 +18,8 @@ import SJPlot
 results = SJPlot.analyse_file("recording.wav", {
     "kind": "recording",       # "sweep" if the file is one sweep, already cut
     "test_record": "STR100",   # needed to find the sweeps; also applies that record's correction
-    "riaa_mode": 3,            # 0 none, 1 bass, 2 treble, 3 both
-    "riaa_inverse": True,
+    "riaa_mode": 3,            # which RIAA filter to apply: 0 none, 1 bass, 2 treble, 3 both
+    "riaa_inverse": True,      # apply the inverse of that filter instead
 })
 # -> two Results, left then right. A "sweep" file gives one.
 
@@ -31,20 +31,25 @@ out = SJPlot.standard_plot(results, {
 })
 open("plot.png", "wb").write(out["png"])
 out["csv"]          # one CSV text per Result
-out["plus_minus"]   # one [plus, minus] dB pair per Result
+out["plus_minus"]   # one [plus, minus] dB pair per Result, both given as positive numbers:
+                    # the response's highest and lowest points inside start_f..end_f,
+                    # measured from its value at the normalise frequency (default 1000 Hz)
 out["svg"]          # the same figure as a vector drawing
 ```
 
 `source` can be a path, the file's bytes, or an open file.
 
 Test records: `STR100`, `TRS1007`, `TRS1005`, `STR120`, `STR130`, `STR170`, `QR2009`,
-`QR2010`, `XG7001`, `XG7002`, `XG7005`, `DIN45543`, `SFC-TR100`.
+`QR2010`, `XG7001`, `XG7002`, `XG7005`, `DIN45543`, `SFC-TR100`, `ИЗМ33С0327`.
 
 ## The numbers
 
 A Result holds four curves as analysed, before smoothing and normalising:
 `response`, `crosstalk`, `h2`, `h3`, each `{"f": [...], "db": [...]}`. Each curve has its
-own frequency list; the harmonic lists are shorter than the response's.
+own frequency list; the harmonic lists are shorter than the response's. To read a level
+at a frequency, take the nearest point on that curve's own list. The levels in a Result
+are raw and uncalibrated (around 200 dB); only finished curves are meaningful as dB
+against the normalise point.
 
 `SJPlot.finish_all(results, settings)` gives the curves as plotted: smoothed, normalised
 and cut to `start_f`..`end_f`.
