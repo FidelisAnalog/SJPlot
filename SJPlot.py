@@ -1,271 +1,100 @@
-'''
-PLEASE READ
+"""
+SJPlot engine
 
-DO NOT EDIT THIS SCRIPT!
+Measures a phono cartridge's frequency response from a recording of a test record's
+sweep bands. This file is the whole engine: reading the audio, finding the sweeps, the
+analysis, finishing the curves (smoothing, normalising, range), drawing, and CSV.
 
-Configuration is now stored in a separate file with the default name "SJPlot.cfg"  This file should be in
-the same directory that this script is run from.
+It is a library. Importing it runs nothing, and it keeps nothing between calls: every
+function is given all it needs as arguments. How to call it is in ENGINE.md.
 
-You can also pass the configuration via the command line: "python sjplot.py --help" for syntax.
+The steps, in order:
 
-Details in the README here: https://sjplot.com
-'''
+    read_audio(source, file_settings)          -> audio, rate
+    cut_pieces(audio, rate, file_settings)     -> [(channel, piece), ...]
+    analyse_piece(piece, rate, file_settings)  -> one Result
+    analyse_file(source, file_settings)        -> one or two Results (the three above)
+    finish(result, level, settings)            -> curves ready to draw
+    draw_standard(finished, settings)          -> figure
 
+A Result is plain data that can be written as JSON:
+
+    {"id": ..., "label": ..., "file_name": ..., "channel": "L" | "R" | None,
+     "sample_rate": <the file's own rate>, "test_record": ..., "extracted": True | False,
+     "response":  {"f": [...], "db": [...]},
+     "crosstalk": {"f": [...], "db": [...]},     # empty lists for a mono file
+     "h2":        {"f": [...], "db": [...]},     # 2nd harmonic
+     "h3":        {"f": [...], "db": [...]}}     # 3rd harmonic
+
+Its curves are as analysed: before smoothing and before normalising.
+"""
 
 from scipy.signal import sosfiltfilt, iirfilter, lfilter, resample, hilbert, butter
 from scipy.ndimage import uniform_filter1d
-from scipy.io.wavfile import read, write
-from matplotlib.legend_handler import HandlerBase
-from matplotlib.offsetbox import AnchoredText
+from scipy.io.wavfile import read
 from itertools import chain
 from datetime import datetime
-import matplotlib.pyplot as plt
-from matplotlib.gridspec import GridSpec
-from matplotlib.ticker import FuncFormatter
 import numpy as np
-import os
 import logging
-import argparse
-import configparser
+import json
 import io
 
 
 __version__ = "18.7.0"
 
 
-# Try to import js module for web environment
-try:
-    from js import document, console
-    _IS_WEB_ENV = True
-except ImportError:
-    _IS_WEB_ENV = False
-
-
-class WebStatusHandler(logging.Handler):
-    """Custom logging handler for web environment that updates UI status."""
-    def emit(self, record):
-        if not _IS_WEB_ENV:
-            return
-        
-        try:
-            # Get just the message text (everything after level name)
-            msg = self.format(record)
-            # Extract message after "INFO - " or "DEBUG - " etc
-            if ' - ' in msg:
-                status_text = msg.split(' - ', 2)[-1]  # Get everything after second dash
-            else:
-                status_text = msg
-            
-            # Call JavaScript function to update UI (works across worker boundary)
-            try:
-                from js import window
-                if hasattr(window, 'updateProgressStatus'):
-                    window.updateProgressStatus(status_text)
-            except Exception as inner_e:
-                console.error(f"Error calling updateProgressStatus: {inner_e}")
-                
-            # Log message to console
-            console.log(msg)
-        except Exception as e:
-            if _IS_WEB_ENV:
-                console.error(f"WebStatusHandler error: {e}")
-                import traceback
-                console.error(traceback.format_exc())
-
-
-# Configure logging
 logger = logging.getLogger(__name__)
 logger.setLevel(level=logging.INFO)
-logger.propagate = False
-
-# Set up handler based on environment (at module load time)
-if _IS_WEB_ENV:
-    # We're in web mode - use WebStatusHandler
-    web_handler = WebStatusHandler()
-    web_formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
-    web_handler.setFormatter(web_formatter)
-    logger.addHandler(web_handler)
-else:
-    # We're in standalone mode - use StreamHandler
-    stream_handler = logging.StreamHandler()
-    stream_formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
-    stream_handler.setFormatter(stream_formatter)
-    logger.addHandler(stream_handler)
-
-def get_environment():
-    """
-    Detect the runtime environment.
-    Returns:
-        'web' if running in a PyScript environment.
-        'standalone' if running in a standard Python environment.
-    """
-    try:
-        import pyscript  # PyScript module is only available in the web environment
-        logger.info(f"Running from PyScript")
-        return 'web'
-    except ImportError:
-        logger.info(f"Running Standalone")
-        return 'standalone'
+logger.addHandler(logging.NullHandler())
 
 
-def get_config():
-    # Default configuration file name
-    default_config_file = "SJPlot.cfg"
+# ---------------------------------------------------------------------------
+# Settings
+# ---------------------------------------------------------------------------
 
-    # Argument parser setup
-    parser = argparse.ArgumentParser(description="Process parameters for SJPlot.")
-    parser.add_argument("--config", default=default_config_file, type=str, help="Path to configuration file.", metavar ="")
-    parser.add_argument("--file_0", type=str, help="Path to the first input WAV file.", metavar ="")
-    parser.add_argument("--file_1", type=str, help="Path to the second input WAV file.", metavar ="")
-    parser.add_argument("--extract_sweeps", default=None, action="store_true", help="Extract sweeps from first input file.")
-    parser.add_argument("--save_sweeps", default=None, action="store_true", help="Save extracted sweep files.")
-    parser.add_argument("--test_record", type=str, help="Test record for extracting sweeps.")
-    parser.add_argument("--plot_info", type=str, help="See README for more information.", metavar ="")
-    parser.add_argument("--equip_info", type=str, help="See README for more information.", metavar ="")
-    parser.add_argument("--author", type=str, help="See README for more information.", metavar ="")
-    parser.add_argument("--plot_style", type=int, choices=[1, 2, 3, 4, 5], help="The plot style to output.")
-    parser.add_argument("--plot_data_out", default=None, action="store_true", help="Output plot data.")
-    parser.add_argument("--round_level", type=int, help="{integer} Rounding level.", metavar ="")
-    parser.add_argument("--riaa_mode", type=int, choices=[0, 1, 2, 3], help="0 = none, 1 = bass, 2 = treble, 3 = both.")
-    parser.add_argument("--riaa_inverse", default=None, action="store_true", help="Invert RIAA filter(s).")
-    parser.add_argument("--str100", default=None, action="store_true", help="Apply STR100 correction.")
-    parser.add_argument("--xg7001", default=None, action="store_true", help="Apply XG7001 correction.")
-    parser.add_argument("--normalize", type=int, help="{integer} Frequency in Hz to normalize at.", metavar = "")
-    parser.add_argument("--file0norm", default=None, action="store_true", help="Normalize both files to file_0.")
-    parser.add_argument("--start_f", type=int, help="{integer} Start frequency in Hz.", metavar = "")
-    parser.add_argument("--end_f", type=int, help="{integer} End frequency in Hz.", metavar = "")
-    parser.add_argument("--override_y_limit_value", nargs=2, type=int, help="Override Y limit values as two integers, ex: {-10 10}", metavar = "{int}")
-    parser.add_argument('--version', action='version', version='SJPlot ' + __version__)
-    parser.add_argument("--log_level", default=None, type=str, choices=['info', 'debug'], help="Change console logging level to DEBUG.")
+# Settings for one file.
+FILE_DEFAULTS = {
+    "id": None,             # the caller's own id for the file; ties a recording's L and R together
+    "label": "",            # shown in a comparison's legend
+    "name": "",             # the file's name
+    "kind": "recording",    # "recording": find and cut the sweeps. "sweep": the file is already cut
+    "test_record": "",      # used for sweep finding, and switches on the STR100 / XG7001 corrections
+    "riaa_mode": 0,         # 0 none, 1 bass, 2 treble, 3 both
+    "riaa_inverse": False,  # use the inverse of each RIAA filter
+}
 
-
-    # Parse command-line arguments
-    args = vars(parser.parse_args())
+# Settings for finishing and drawing.
+SETTINGS_DEFAULTS = {
+    "plot_info": "Cart / Load / Record",        # title
+    "equip_info": "Arm -> Phonostage -> ADC",   # footer, left
+    "author": "",                               # footer, right
+    "plot_style": 4,                            # 1 to 5
+    "round_level": 1,                           # decimals in the +/- dB box
+    "normalize": 1000,                          # frequency set to 0 dB
+    "normalize_mode": "balance",                # "balance", "same_point" or "reference"
+    "reference": 0,                             # for "reference": which result sets the level
+    "start_f": None,                            # plot range; None means all of it
+    "end_f": None,
+    "smoothing": 0.5,                           # the smoothing filter's cutoff; smaller is heavier
+    "smoothing_order": 3,                       # the smoothing filter's order
+    "override_y_limit_value": None,             # two numbers for the y axis
+}
 
 
-    # Load configuration from INI file
-    config_file = args.get("config", default_config_file)
-    config = configparser.ConfigParser()
-    if os.path.exists(config_file):
-        config.read(config_file)
-    else:
-        logger.info(f"No configuration file found; using defaults")
-    
-    # Set default values for missing parameters
-    defaults = {
-        "file_0": "",
-        "file_1": "",
-        "extract_sweeps": False,
-        "save_sweeps": False,
-        "test_record": "",
-        "plot_info": "Cart / Load / Record",
-        "equip_info": "Arm -> Phonostage -> ADC",
-        "author": "",
-        "plot_style": 4,
-        "plot_data_out": False,
-        "round_level": 1,
-        "riaa_mode": 2,
-        "riaa_inverse": True,
-        "str100": False,
-        "xg7001": False,
-        "normalize": 1000,
-        "file0norm": False,
-        "start_f": "",
-        "end_f": "",
-        "override_y_limit": False,
-        "override_y_limit_value": [-0, 0],
-        "log_level": "info",
-    }
-
-    # Start with defaults
-    combined_config = {**defaults}
+def _settings(given, defaults):
+    """Settings as a dict, from a dict or JSON text, with the defaults filled in."""
+    if isinstance(given, str):
+        given = json.loads(given)
+    return {**defaults, **(given or {})}
 
 
-    # Apply INI configuration (if present)
-    for section in config.sections():
-        for key, value in config.items(section):
-            if key in combined_config:
-                # Convert types to match defaults
-                if isinstance(defaults[key], bool):
-                    combined_config[key] = config.getboolean(section, key)
-                elif isinstance(defaults[key], int):
-                    combined_config[key] = config.getint(section, key)
-                elif isinstance(defaults[key], list):
-                    combined_config[key] = [int(i) for i in value.split(",")]
-                else:
-                    combined_config[key] = value
-
-    # Check for web configuration (from index.html via PyScript)
-    try:
-        from js import window
-        if hasattr(window, 'js_config'):
-            web_config = window.js_config.to_py()  # Convert JsProxy to Python dict
-            logger.info("Applying web configuration overrides")
-            logger.debug(f"Web config received: {web_config}")
-            for key, value in web_config.items():
-                if key in combined_config:
-                    combined_config[key] = value
-                    logger.debug(f"Applied config: {key} = {value}")
-    except ImportError:
-        # Not running in a PyScript environment, continue as standalone
-        pass
+def _is_record(file_settings, record):
+    return file_settings["test_record"].casefold() == record.casefold()
 
 
-    # Apply command-line arguments, giving precedence to command-line input
-    for key, value in args.items():
-        if value is not None:  # Only apply non-None values
-            combined_config[key] = value
-  
-    # Automatically set override_y_limit to 1 if override_y_limit_value is provided
-    if combined_config["override_y_limit_value"] != defaults["override_y_limit_value"]:
-        combined_config["override_y_limit"] = 1
-
-    # Automatically set str100 to 1 if test_record = str100 is provided
-    if combined_config["test_record"].casefold() == "str100".casefold():
-        combined_config["str100"] = 1
-
-    # Automatically set xg7001 to 1 if test_record = xg7001 is provided
-    if combined_config["test_record"].casefold() == "xg7001".casefold():
-        combined_config["xg7001"] = 1
-
-
-    return combined_config
-
-
-# Write Output WAV File
-def write_file(file, data, Fs):
-    write(file, Fs, data)
-
-def align_yaxis(ax1, ax2):
-    y_lims = np.array([ax.get_ylim() for ax in [ax1, ax2]])
-
-    # force 0 to appear on both axes, comment if don't need
-    y_lims[:, 0] = y_lims[:, 0].clip(None, 0)
-    y_lims[:, 1] = y_lims[:, 1].clip(0, None)
-
-    # normalize both axes
-    y_mags = (y_lims[:,1] - y_lims[:,0]).reshape(len(y_lims),1)
-    y_lims_normalized = y_lims / y_mags
-
-    # find combined range
-    y_new_lims_normalized = np.array([np.min(y_lims_normalized), np.max(y_lims_normalized)])
-
-    # denormalize combined range to get new axes
-    new_lim1, new_lim2 = y_new_lims_normalized * y_mags
-    return new_lim1, new_lim2
-
-
-class AnyObjectHandler(HandlerBase):
-    def create_artists(self, legend, orig_handle,
-                       x0, y0, width, height, fontsize, trans):
-
-        l1 = plt.Line2D([x0,y0+width], [0.7*height,0.7*height],
-                           color=orig_handle[0], linestyle=orig_handle[1])
-
-        l2 = plt.Line2D([x0,y0+width], [0.3*height,0.3*height],
-                           color=orig_handle[2], linestyle=orig_handle[3])
-        return [l1, l2]
- 
+# ---------------------------------------------------------------------------
+# Small helpers used by the analysis
+# ---------------------------------------------------------------------------
 
 def ft_window(n):
     a0, a1, a2, a3, a4 = 0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368
@@ -292,176 +121,9 @@ def find_nearest(array, value):
         return idx - 1
 
 
-
-def createplotdata(signal, Fs, iteration=[0], norm=[0], start_f=None, end_f=20000, str100=0, file0norm=0, normalize=1000):
-
-    def bin_and_average(f, a, minf, maxf, fstep):
-        # Ensure inputs are NumPy arrays
-        f, a = np.array(f), np.array(a)
-
-        bins = np.arange(minf, maxf + fstep, fstep)  # Define bin edges
-        indices = np.digitize(f, bins) - 1  # Find the bin index for each frequency
-        f_out, a_out = [], []
-        
-        for i, bin_center in enumerate(bins):
-            mask = (indices == i)
-            if np.any(mask):
-                f_out.append(bin_center)
-                a_out.append(20 * np.log10(np.mean(a[mask])))
-
-        return f_out, a_out
-
- 
-    def rfft(signal, Fs, minf, maxf, fstep):
-
-        freq, amp, freqx, ampx, freq2h, amp2h, freq3h, amp3h = [], [], [], [], [], [], [], []
-
-        F = int(Fs/fstep)
-        win = ft_window(F)
-
-        if len(signal.shape) == 1: # mono signal
-            signal = np.expand_dims(signal, axis=1)
-            
-        for x in range(0, signal.shape[0] - F,F):
-
-            y0 = abs(np.fft.rfft(signal[x:x + F, 0] * win))
-            f0 = np.argmax(y0) #use largest bin
-            if f0 >=minf/fstep and f0 <=maxf/fstep:
-                freq.append(f0*fstep)
-                amp.append(y0[f0])
-            if 2*f0<F/2-2 and f0 > minf/fstep and f0 < maxf/fstep:
-                f2 = np.argmax(y0[(2*f0)-2:(2*f0)+2])
-                freq2h.append(f0*fstep)
-                amp2h.append(y0[2*f0-2+f2])
-            if 3*f0<F/2-2 and f0 > minf/fstep and f0 < maxf/fstep:
-                f3 = np.argmax(y0[(3*f0)-2:(3*f0)+2])
-                freq3h.append(f0*fstep)
-                amp3h.append(y0[3*f0-2+f3])
-
-            if signal.shape[1] > 1: # Process second channel if stereo
-                y1 = abs(np.fft.rfft(signal[x:x + F, 1] * win))
-                f1 = np.argmax(y1) #use largest bin
-                if f0 >=minf/fstep and f0 <=maxf/fstep: # use primary sweep f range
-                    freqx.append(f0*fstep)
-                    ampx.append(y1[f0])
-            else:
-                ampx = 0  # No secondary channel for mono
-                freqx = 0
-
-        return freq, amp, freqx, ampx, freq2h, amp2h, freq3h, amp3h
-
-
-    def normstr100(f, a):
-        fmin = 40
-        fmax = 500
-        slope = -6.02
-        for x in range(find_nearest(f, fmin), (find_nearest(f, fmax))):
-            a[x] = a[x] + 20*np.log10(1*((f[x])/fmax)**((slope/20)/np.log10(2)))
-        return a
-
-
-    def process_chunk(signal, Fs, fmin, fmax, step, offset):
-            f, a, fx, ax, f2, a2, f3, a3 = rfft(signal, Fs, fmin, fmax, step)
-            
-            f, a = bin_and_average(f, a, fmin, fmax, step)
-            fx, ax = bin_and_average(fx, ax, fmin, fmax, step)
-            f2, a2 = bin_and_average(f2, a2, fmin, fmax, step)
-            f3, a3 = bin_and_average(f3, a3, fmin, fmax, step)
-            
-            a = [amp - offset for amp in a]
-            ax = [amp - offset for amp in ax] if ax else []
-            a2 = [amp - offset for amp in a2]
-            a3 = [amp - offset for amp in a3]
-            return f, a, fx, ax, f2, a2, f3, a3
-            
-            
-            
-            
-    def slice_frequency_range(freq_array, amp_array, start_f=None, end_f=None):
-	    # Handle start
-        if not start_f:  # Catches None, "", 0, etc.
-            idx_min = 0
-        else:
-            idx_min = find_nearest(freq_array, float(start_f))
-		
-	    # Handle end
-        if not end_f:
-            idx_max = len(freq_array) - 1
-        else:
-            idx_max = find_nearest(freq_array, float(end_f))
-		
-	    # Ensure proper order
-        if idx_min > idx_max:
-            idx_min, idx_max = idx_max, idx_min
-
-        return freq_array[idx_min:idx_max+1], amp_array[idx_min:idx_max+1]
-
-
-    fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3 = [], [], [], [], [], [], [], []
-    
-    for fmin, fmax, step, offset in [(20,45,5,26.03), (50,90,10,19.995), (100,980,20,13.99), (1000,50000,100,0)]:
-        f, a, fx, ax, f2, a2, f3, a3 = process_chunk(signal, Fs, fmin, fmax, step, offset)
-        fout.extend(f); aout.extend(a); foutx.extend(fx); aoutx.extend(ax)
-        fout2.extend(f2); aout2.extend(a2); fout3.extend(f3); aout3.extend(a3)
-
-
-    if str100 == 1:
-        aout = normstr100(fout, aout)
-        aout2 = normstr100(fout2, aout2)
-        aout3 = normstr100(fout3, aout3)
-        if aoutx:
-            aoutx = normstr100(foutx, aoutx)
-
-    # Apply low-pass filter before normalization
-    sos = iirfilter(3, 0.5, btype='lowpass', output='sos')  # Low-pass filter
-    aout = sosfiltfilt(sos, aout)
-    aout2 = sosfiltfilt(sos, aout2)
-    aout3 = sosfiltfilt(sos, aout3)
-    if len(aoutx) > 0:
-        aoutx = sosfiltfilt(sos, aoutx)
-
-    if file0norm == 0 and iteration[0] == 0:
-        i = find_nearest(fout, normalize)
-        norm[0] = aout[i]
-    elif file0norm == 1:
-        i = find_nearest(fout, normalize)
-        norm[0] = aout[i]
-
-    aout = [a - norm[0] for a in aout]
-    aoutx = [a - norm[0] for a in aoutx] if len(aoutx) > 0 else []
-    aout2 = [a - norm[0] for a in aout2]
-    aout3 = [a - norm[0] for a in aout3]
-
-    iteration[0]+=1
-    
-    # Slice frequency range if start_f and end_f are provided
-    fout, aout = slice_frequency_range(fout, aout, start_f, end_f)
-    foutx, aoutx = slice_frequency_range(foutx, aoutx, start_f, end_f)
-    fout2, aout2 = slice_frequency_range(fout2, aout2, start_f, end_f)
-    fout3, aout3 = slice_frequency_range(fout3, aout3, start_f, end_f)
-    
-
-    return fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3
-
-
-def ordersignal(signal, Fs):
-    F = int(Fs/100)
-    win = ft_window(F)
-
-    if len(signal.shape) == 1: # if mono signal
-        signal = np.expand_dims(signal, axis=1)
-
-    y = abs(np.fft.rfft(signal[0:F,0]*win))
-    minf = np.argmax(y)
-    y = abs(np.fft.rfft(signal[-F:,0]*win))
-    maxf = np.argmax(y)
-                      
-    if maxf < minf:
-        maxf,minf = minf,maxf
-        signal = np.flipud(signal)
- 
-    return signal, minf, maxf
-
+# ---------------------------------------------------------------------------
+# Reading the audio
+# ---------------------------------------------------------------------------
 
 def riaaiir(sig, Fs, mode, inv):
     if Fs == 96000:
@@ -490,33 +152,44 @@ def normxg7001(signal, Fs):
     return signal
 
 
-def get_audio(input_data, environment='standalone', extract_sweeps=0, test_record=None, save_sweeps=0, riaa_mode=0, riaa_inverse=False, xg7001=False):
+def read_wav(source):
+    """
+    Read a WAV file.
 
-    if environment == 'web':
-        if not input_data:
-            raise ValueError("No input data provided for web environment")
-        try:
-            size = input_data.getbuffer().nbytes
-        except AttributeError:
-            size = len(input_data) if input_data else 0
-        logger.info(f"Reading input for web environment ({size} bytes)")
-        with io.BytesIO(input_data) as wav_io:
-            # Suppress WAV file warnings about non-data chunks (metadata)
-            import warnings
-            from scipy.io.wavfile import WavFileWarning
-            with warnings.catch_warnings():
-                warnings.filterwarnings("ignore", category=WavFileWarning)
+    In:  source - the file's bytes, or a path, or an open file.
+    Out: audio (samples by channels, as scipy reads it), rate (the file's sample rate).
+    """
+    import warnings
+    from scipy.io.wavfile import WavFileWarning
+
+    # Suppress WAV file warnings about non-data chunks (metadata)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=WavFileWarning)
+        if isinstance(source, (bytes, bytearray, memoryview)):
+            logger.info(f"Reading input ({len(source)} bytes)")
+            with io.BytesIO(source) as wav_io:
                 Fs, audio = read(wav_io)
-    else:
-        logger.info(f"Reading input from file path: {input_data}")
-        # Suppress WAV file warnings about non-data chunks (metadata)
-        import warnings
-        from scipy.io.wavfile import WavFileWarning
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", category=WavFileWarning)
-            Fs, audio = read(input_data)
+        else:
+            logger.info(f"Reading input from file: {source}")
+            Fs, audio = read(source)
 
     logger.info(f"Sample Rate: {Fs}")
+
+    return audio, Fs
+
+
+def correct_audio(audio, Fs, file_settings=None):
+    """
+    Resample to 96 kHz if the rate is lower, then apply RIAA and the XG-7001 filter
+    as the file's settings ask. All on the whole file, before any cutting.
+
+    In:  audio, Fs - as read_wav returns them. file_settings - see FILE_DEFAULTS.
+    Out: audio, rate.
+    """
+    file_settings = _settings(file_settings, FILE_DEFAULTS)
+    riaa_mode = file_settings["riaa_mode"]
+    riaa_inverse = file_settings["riaa_inverse"]
+    xg7001 = 1 if _is_record(file_settings, "xg7001") else 0
 
     if Fs <96000:
         logger.info(f"Resampling to 96000")
@@ -530,32 +203,32 @@ def get_audio(input_data, environment='standalone', extract_sweeps=0, test_recor
     if xg7001 == 1:
         audio = normxg7001(audio, Fs)
 
-    # Extract sweeps (on corrected audio)
-    if extract_sweeps == 1:
-        logger.info(f"Extracting sweeps from audio file...")
-        audio, audio_2 = slice_audio(audio, Fs, test_record)
-
-        if save_sweeps == 1:
-            output_file_left = os.path.splitext(input_data)[0] + '_L.wav'
-            output_file_right = os.path.splitext(input_data)[0] + '_R.wav'
-
-            logger.info(f"Writing {output_file_left}")
-            write_file(output_file_left, audio, Fs)
-
-            logger.info(f"Writing {output_file_right}")
-            write_file(output_file_right, audio_2, Fs)  
-    else:
-        audio_2 = None
-
-    audio, minf, maxf = ordersignal(audio, Fs)
-    
-    logger.info(f"Raw sweep from {minf * 100:.0f}Hz to {maxf * 100:.0f}Hz")
-    #logger.info(f"Raw sweep maximum frequency: {maxf * 100:.0f}Hz")
- 
-    return audio, audio_2, Fs
+    return audio, Fs
 
 
-def slice_audio(signal, Fs, test_record):
+def read_audio(source, file_settings=None):
+    """
+    Read a file and make it ready for cutting: read_wav, then correct_audio.
+
+    In:  source - bytes, path or open file. file_settings - see FILE_DEFAULTS.
+    Out: audio, rate.
+    """
+    audio, Fs = read_wav(source)
+    return correct_audio(audio, Fs, file_settings)
+
+
+# ---------------------------------------------------------------------------
+# Finding the sweeps
+# ---------------------------------------------------------------------------
+
+def find_sweeps(signal, Fs, test_record):
+    """
+    Cut the left and right sweeps out of a full recording of a test record.
+
+    In:  signal - the whole stereo recording. Fs - its rate. test_record - which record.
+    Out: left piece, right piece. Each is two columns: the sweep's own channel first,
+         the other channel (its crosstalk) second.
+    """
 
     def find_burst_bounds(signal, Fs, tone_freq=1000, min_duration=1.0, threshold=0.3, search_duration=30.0):
         """
@@ -840,16 +513,375 @@ def slice_audio(signal, Fs, test_record):
 
     return left_slice, right_slice
 
-def format_freq(x, pos):
-    """Format frequency values with k notation for tick labels"""
-    if x == 0:
-        return '0'
-    elif x >= 1000:
-        # Format with k suffix, remove trailing zeros and decimal point
-        return f'{x/1000:.10g}k'.rstrip('0').rstrip('.')
-    else:
-        return f'{x:.10g}'
 
+def ordersignal(signal, Fs):
+    F = int(Fs/100)
+    win = ft_window(F)
+
+    if len(signal.shape) == 1: # if mono signal
+        signal = np.expand_dims(signal, axis=1)
+
+    y = abs(np.fft.rfft(signal[0:F,0]*win))
+    minf = np.argmax(y)
+    y = abs(np.fft.rfft(signal[-F:,0]*win))
+    maxf = np.argmax(y)
+                      
+    if maxf < minf:
+        maxf,minf = minf,maxf
+        signal = np.flipud(signal)
+ 
+    return signal, minf, maxf
+
+
+def cut_pieces(audio, Fs, file_settings=None):
+    """
+    Turn a file's audio into the pieces to analyse.
+
+    A "recording" gives two pieces, left then right, found by find_sweeps.
+    A "sweep" gives one piece: the file as it is.
+    The first piece is reversed if it sweeps downward.
+
+    In:  audio, Fs - as read_audio returns them. file_settings - see FILE_DEFAULTS.
+    Out: a list of (channel, piece). channel is "L", "R", or None for a "sweep" file.
+    """
+    file_settings = _settings(file_settings, FILE_DEFAULTS)
+
+    if file_settings["kind"] == "recording":
+        logger.info(f"Extracting sweeps from audio file...")
+        audio, audio_2 = find_sweeps(audio, Fs, file_settings["test_record"])
+    else:
+        audio_2 = None
+
+    audio, minf, maxf = ordersignal(audio, Fs)
+
+    logger.info(f"Raw sweep from {minf * 100:.0f}Hz to {maxf * 100:.0f}Hz")
+
+    if audio_2 is None:
+        return [(None, audio)]
+    return [("L", audio), ("R", audio_2)]
+
+
+# ---------------------------------------------------------------------------
+# The analysis
+# ---------------------------------------------------------------------------
+
+def analyse_piece(signal, Fs, file_settings=None, channel=None, sample_rate=None):
+    """
+    Analyse one piece of audio into its four curves.
+
+    In:  signal - one piece from cut_pieces. Fs - its rate.
+         file_settings - see FILE_DEFAULTS. channel - "L", "R" or None.
+         sample_rate - the file's own rate, before any resampling, for the Result.
+    Out: one Result (see the top of this file). Its curves carry the STR-100
+         correction when the record is STR100, and nothing after that:
+         no smoothing, no normalising.
+    """
+    file_settings = _settings(file_settings, FILE_DEFAULTS)
+    str100 = 1 if _is_record(file_settings, "str100") else 0
+
+    def bin_and_average(f, a, minf, maxf, fstep):
+        # Ensure inputs are NumPy arrays
+        f, a = np.array(f), np.array(a)
+
+        bins = np.arange(minf, maxf + fstep, fstep)  # Define bin edges
+        indices = np.digitize(f, bins) - 1  # Find the bin index for each frequency
+        f_out, a_out = [], []
+        
+        for i, bin_center in enumerate(bins):
+            mask = (indices == i)
+            if np.any(mask):
+                f_out.append(bin_center)
+                a_out.append(20 * np.log10(np.mean(a[mask])))
+
+        return f_out, a_out
+
+ 
+    def rfft(signal, Fs, minf, maxf, fstep):
+
+        freq, amp, freqx, ampx, freq2h, amp2h, freq3h, amp3h = [], [], [], [], [], [], [], []
+
+        F = int(Fs/fstep)
+        win = ft_window(F)
+
+        if len(signal.shape) == 1: # mono signal
+            signal = np.expand_dims(signal, axis=1)
+            
+        for x in range(0, signal.shape[0] - F,F):
+
+            y0 = abs(np.fft.rfft(signal[x:x + F, 0] * win))
+            f0 = np.argmax(y0) #use largest bin
+            if f0 >=minf/fstep and f0 <=maxf/fstep:
+                freq.append(f0*fstep)
+                amp.append(y0[f0])
+            if 2*f0<F/2-2 and f0 > minf/fstep and f0 < maxf/fstep:
+                f2 = np.argmax(y0[(2*f0)-2:(2*f0)+2])
+                freq2h.append(f0*fstep)
+                amp2h.append(y0[2*f0-2+f2])
+            if 3*f0<F/2-2 and f0 > minf/fstep and f0 < maxf/fstep:
+                f3 = np.argmax(y0[(3*f0)-2:(3*f0)+2])
+                freq3h.append(f0*fstep)
+                amp3h.append(y0[3*f0-2+f3])
+
+            if signal.shape[1] > 1: # Process second channel if stereo
+                y1 = abs(np.fft.rfft(signal[x:x + F, 1] * win))
+                f1 = np.argmax(y1) #use largest bin
+                if f0 >=minf/fstep and f0 <=maxf/fstep: # use primary sweep f range
+                    freqx.append(f0*fstep)
+                    ampx.append(y1[f0])
+            else:
+                ampx = 0  # No secondary channel for mono
+                freqx = 0
+
+        return freq, amp, freqx, ampx, freq2h, amp2h, freq3h, amp3h
+
+
+    def normstr100(f, a):
+        fmin = 40
+        fmax = 500
+        slope = -6.02
+        for x in range(find_nearest(f, fmin), (find_nearest(f, fmax))):
+            a[x] = a[x] + 20*np.log10(1*((f[x])/fmax)**((slope/20)/np.log10(2)))
+        return a
+
+
+    def process_chunk(signal, Fs, fmin, fmax, step, offset):
+            f, a, fx, ax, f2, a2, f3, a3 = rfft(signal, Fs, fmin, fmax, step)
+            
+            f, a = bin_and_average(f, a, fmin, fmax, step)
+            fx, ax = bin_and_average(fx, ax, fmin, fmax, step)
+            f2, a2 = bin_and_average(f2, a2, fmin, fmax, step)
+            f3, a3 = bin_and_average(f3, a3, fmin, fmax, step)
+            
+            a = [amp - offset for amp in a]
+            ax = [amp - offset for amp in ax] if ax else []
+            a2 = [amp - offset for amp in a2]
+            a3 = [amp - offset for amp in a3]
+            return f, a, fx, ax, f2, a2, f3, a3
+            
+
+
+    fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3 = [], [], [], [], [], [], [], []
+    
+    for fmin, fmax, step, offset in [(20,45,5,26.03), (50,90,10,19.995), (100,980,20,13.99), (1000,50000,100,0)]:
+        f, a, fx, ax, f2, a2, f3, a3 = process_chunk(signal, Fs, fmin, fmax, step, offset)
+        fout.extend(f); aout.extend(a); foutx.extend(fx); aoutx.extend(ax)
+        fout2.extend(f2); aout2.extend(a2); fout3.extend(f3); aout3.extend(a3)
+
+
+    if str100 == 1:
+        aout = normstr100(fout, aout)
+        aout2 = normstr100(fout2, aout2)
+        aout3 = normstr100(fout3, aout3)
+        if aoutx:
+            aoutx = normstr100(foutx, aoutx)
+
+    def curve(f, a):
+        return {"f": np.asarray(f).tolist(), "db": np.asarray(a, dtype=float).tolist()}
+
+    return {
+        "id": file_settings["id"],
+        "label": file_settings["label"],
+        "file_name": file_settings["name"],
+        "channel": channel,
+        "sample_rate": sample_rate if sample_rate is not None else Fs,
+        "test_record": file_settings["test_record"],
+        "extracted": file_settings["kind"] == "recording",
+        "response": curve(fout, aout),
+        "crosstalk": curve(foutx, aoutx),
+        "h2": curve(fout2, aout2),
+        "h3": curve(fout3, aout3),
+    }
+
+
+def analyse_file(source, file_settings=None):
+    """
+    Read a file, cut it, and analyse each piece.
+
+    In:  source - bytes, path or open file. file_settings - see FILE_DEFAULTS.
+    Out: a list of Results: two (left, then right) for a "recording", one for a "sweep".
+    """
+    file_settings = _settings(file_settings, FILE_DEFAULTS)
+    audio, sample_rate = read_wav(source)
+    audio, Fs = correct_audio(audio, sample_rate, file_settings)
+    pieces = cut_pieces(audio, Fs, file_settings)
+    return [analyse_piece(piece, Fs, file_settings, channel, sample_rate) for channel, piece in pieces]
+
+
+# ---------------------------------------------------------------------------
+# Finishing: smoothing, normalising, range cut
+# ---------------------------------------------------------------------------
+
+CURVE_NAMES = ("response", "crosstalk", "h2", "h3")
+
+
+def slice_frequency_range(freq_array, amp_array, start_f=None, end_f=None):
+    """Cut one curve to start_f..end_f, taking the nearest points on its own frequency list."""
+    # Handle start
+    if not start_f:  # Catches None, "", 0, etc.
+        idx_min = 0
+    else:
+        idx_min = find_nearest(freq_array, float(start_f))
+
+    # Handle end
+    if not end_f:
+        idx_max = len(freq_array) - 1
+    else:
+        idx_max = find_nearest(freq_array, float(end_f))
+
+    # Ensure proper order
+    if idx_min > idx_max:
+        idx_min, idx_max = idx_max, idx_min
+
+    return freq_array[idx_min:idx_max+1], amp_array[idx_min:idx_max+1]
+
+
+def hides_below_1k(settings):
+    """Whenever smoothing is heavier than today's 0.5, everything below 1 kHz is hidden."""
+    return _settings(settings, SETTINGS_DEFAULTS)["smoothing"] < 0.5
+
+
+def _smoothed(result, settings):
+    """
+    The four curves of one Result, smoothed.
+
+    When below 1 kHz is hidden, each curve is cut at 1 kHz first and then smoothed,
+    so hidden points cannot shape what is shown.
+
+    Out: fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3
+    """
+    fout, aout = result["response"]["f"], result["response"]["db"]
+    foutx, aoutx = result["crosstalk"]["f"], result["crosstalk"]["db"]
+    fout2, aout2 = result["h2"]["f"], result["h2"]["db"]
+    fout3, aout3 = result["h3"]["f"], result["h3"]["db"]
+
+    if hides_below_1k(settings):
+        def from_1k(f, a):
+            i = int(np.searchsorted(f, 1000))
+            return f[i:], a[i:]
+        fout, aout = from_1k(fout, aout)
+        foutx, aoutx = from_1k(foutx, aoutx)
+        fout2, aout2 = from_1k(fout2, aout2)
+        fout3, aout3 = from_1k(fout3, aout3)
+
+    # Apply low-pass filter before normalization
+    sos = iirfilter(settings["smoothing_order"], settings["smoothing"], btype='lowpass', output='sos')  # Low-pass filter
+    aout = sosfiltfilt(sos, aout)
+    aout2 = sosfiltfilt(sos, aout2)
+    aout3 = sosfiltfilt(sos, aout3)
+    if len(aoutx) > 0:
+        aoutx = sosfiltfilt(sos, aoutx)
+
+    return fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3
+
+
+def response_level(result, settings=None):
+    """
+    The level normalising subtracts when this result sets it: its smoothed response
+    at the point nearest the normalise frequency.
+
+    In:  one Result; settings - see SETTINGS_DEFAULTS.
+    Out: a number, in dB.
+    """
+    settings = _settings(settings, SETTINGS_DEFAULTS)
+    fout, aout = _smoothed(result, settings)[:2]
+    i = find_nearest(fout, settings["normalize"])
+    return float(aout[i])
+
+
+def normalising_levels(results, settings=None):
+    """
+    The level to subtract from each result, by the normalising mode.
+
+    "balance":    a recording's left response sets the level for both of its channels,
+                  so the right keeps its level against the left.
+    "same_point": each response sets its own level, so every response reads 0 dB.
+    "reference":  one chosen response (settings["reference"], an index into results)
+                  sets the level for all, so all keep their level against it.
+
+    In:  a list of Results; settings - see SETTINGS_DEFAULTS.
+    Out: a list of numbers, one per result.
+    """
+    settings = _settings(settings, SETTINGS_DEFAULTS)
+    mode = settings["normalize_mode"]
+    own = [response_level(result, settings) for result in results]
+
+    if mode == "same_point":
+        return own
+    if mode == "reference":
+        return [own[settings["reference"]]] * len(results)
+    if mode == "balance":
+        left = {result["id"]: level for result, level in zip(results, own) if result["channel"] == "L"}
+        return [left.get(result["id"], level) if result["channel"] == "R" else level
+                for result, level in zip(results, own)]
+    raise ValueError(f"Unknown normalising mode: {mode}")
+
+
+def finish(result, level, settings=None):
+    """
+    Make one Result's curves ready to draw: smooth, subtract the level, cut to the range.
+
+    In:  one Result; level - the number to subtract (see normalising_levels);
+         settings - see SETTINGS_DEFAULTS.
+    Out: the Result with its four curves finished, plus "level".
+    """
+    settings = _settings(settings, SETTINGS_DEFAULTS)
+    start_f, end_f = settings["start_f"], settings["end_f"]
+
+    fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3 = _smoothed(result, settings)
+
+    aout = [a - level for a in aout]
+    aoutx = [a - level for a in aoutx] if len(aoutx) > 0 else []
+    aout2 = [a - level for a in aout2]
+    aout3 = [a - level for a in aout3]
+
+    # Slice frequency range if start_f and end_f are provided
+    fout, aout = slice_frequency_range(fout, aout, start_f, end_f)
+    foutx, aoutx = slice_frequency_range(foutx, aoutx, start_f, end_f)
+    fout2, aout2 = slice_frequency_range(fout2, aout2, start_f, end_f)
+    fout3, aout3 = slice_frequency_range(fout3, aout3, start_f, end_f)
+
+    finished = {key: value for key, value in result.items() if key not in CURVE_NAMES}
+    finished["level"] = level
+    finished["response"] = {"f": fout, "db": aout}
+    finished["crosstalk"] = {"f": foutx, "db": aoutx}
+    finished["h2"] = {"f": fout2, "db": aout2}
+    finished["h3"] = {"f": fout3, "db": aout3}
+    return finished
+
+
+def finish_all(results, settings=None):
+    """
+    Finish a list of Results together: work out each one's level, then finish each.
+
+    In:  a list of Results; settings - see SETTINGS_DEFAULTS.
+    Out: a list of finished results, in the same order.
+    """
+    settings = _settings(settings, SETTINGS_DEFAULTS)
+    levels = normalising_levels(results, settings)
+    return [finish(result, level, settings) for result, level in zip(results, levels)]
+
+
+def plus_minus_db(finished, settings=None):
+    """
+    The +/- dB figures: the response's highest and lowest points inside the plotted
+    range, measured from its value at the normalise frequency, rounded.
+
+    In:  one finished result; settings - see SETTINGS_DEFAULTS.
+    Out: (plus, minus), both positive numbers.
+    """
+    settings = _settings(settings, SETTINGS_DEFAULTS)
+    fo, ao = finished["response"]["f"], np.asarray(finished["response"]["db"])
+    NORMALIZE, ROUND_LEVEL = settings["normalize"], settings["round_level"]
+
+    deltaadj = ao[find_nearest(fo, NORMALIZE)]
+    deltah = round((max(ao - deltaadj)), ROUND_LEVEL)
+    deltal = abs(round((min(ao - deltaadj)), ROUND_LEVEL))
+    return deltah, deltal
+
+
+# ---------------------------------------------------------------------------
+# CSV
+# ---------------------------------------------------------------------------
 
 def _generate_csv_string(fo, ao, aox, ao2h, ao3h):
     """
@@ -893,190 +925,124 @@ def _generate_csv_string(fo, ao, aox, ao2h, ao3h):
     return csv_data
 
 
-def output_plot_data(fo0, ao0, aox0, ao2h0, ao3h0, fo1=None, ao1=None, aox1=None, ao2h1=None, ao3h1=None,
-                     environment='standalone', filename_base='plot_data'):
+def csv_text(finished):
     """
-    Output plot data to CSV file or prepare for web frontend.
+    One finished result as CSV text.
 
-    Args:
-        fo0: Frequency data for file 0
-        ao0: Amplitude data for file 0
-        aox0: Crosstalk data for file 0
-        ao2h0: 2nd harmonic data for file 0
-        ao3h0: 3rd harmonic data for file 0
-        fo1: Frequency data for file 1 (optional)
-        ao1: Amplitude data for file 1 (optional)
-        aox1: Crosstalk data for file 1 (optional)
-        ao2h1: 2nd harmonic data for file 1 (optional)
-        ao3h1: 3rd harmonic data for file 1 (optional)
-        environment: 'standalone' or 'web'
-        filename_base: Base name for output CSV file
+    In:  one finished result.
+    Out: text with the columns Frequency, Amplitude, Crosstalk, 2nd Harmonic, 3rd Harmonic.
     """
-    # Generate CSV data for file 0
-    csv_data0 = _generate_csv_string(fo0, ao0, aox0, ao2h0, ao3h0)
-
-    # Generate CSV data for file 1 if present
-    csv_data1 = None
-    if fo1 is not None and ao1 is not None:
-        csv_data1 = _generate_csv_string(fo1, ao1, aox1, ao2h1, ao3h1)
-
-    if environment == 'standalone':
-        if csv_data1:
-            # Dual file output - use L/R suffixes
-            csv_file_L = f"{filename_base}_L.csv"
-            with open(csv_file_L, 'w') as f:
-                f.write(csv_data0)
-            logger.info(f"Left channel plot data written to {csv_file_L}")
-
-            csv_file_R = f"{filename_base}_R.csv"
-            with open(csv_file_R, 'w') as f:
-                f.write(csv_data1)
-            logger.info(f"Right channel plot data written to {csv_file_R}")
-        else:
-            # Single file output - no suffix needed
-            csv_file = f"{filename_base}.csv"
-            with open(csv_file, 'w') as f:
-                f.write(csv_data0)
-            logger.info(f"Plot data written to {csv_file}")
-
-    elif environment == 'web':
-        # Send CSV data to JS frontend
-        from js import window
-
-        if hasattr(window, 'updateUIWithPlotData'):
-            window.updateUIWithPlotData(csv_data0, csv_data1)
-            logger.info("Plot data sent to web frontend")
-        else:
-            logger.warning("updateUIWithPlotData function not found in JS window object")
+    return _generate_csv_string(finished["response"]["f"], finished["response"]["db"],
+                                finished["crosstalk"]["db"], finished["h2"]["db"], finished["h3"]["db"])
 
 
-def main():
-    """
-    Main entry point for SJPlot analysis.
-    Can be called from standalone mode or web environment.
-    """
+# ---------------------------------------------------------------------------
+# Drawing. matplotlib is imported only inside these functions.
+# ---------------------------------------------------------------------------
 
-    createplotdata.__defaults__ = ([0], [0], 0, 20000, 0, 0, 1000)
+def align_yaxis(ax1, ax2):
+    y_lims = np.array([ax.get_ylim() for ax in [ax1, ax2]])
 
-    logger.info(f"SJPlot {__version__}")
+    # force 0 to appear on both axes, comment if don't need
+    y_lims[:, 0] = y_lims[:, 0].clip(None, 0)
+    y_lims[:, 1] = y_lims[:, 1].clip(0, None)
 
-    config = get_config()
+    # normalize both axes
+    y_mags = (y_lims[:,1] - y_lims[:,0]).reshape(len(y_lims),1)
+    y_lims_normalized = y_lims / y_mags
 
-    INPUT_FILE_0 = config["file_0"]
-    INPUT_FILE_1 = config["file_1"]
-    EXTRACT_SWEEPS = config["extract_sweeps"]
-    SAVE_SWEEPS = config["save_sweeps"]
-    TEST_RECORD = config["test_record"]
-    PLOT_INFO = config["plot_info"]
-    EQUIP_INFO = config["equip_info"]
-    AUTHOR = config["author"]
-    PLOT_STYLE = config["plot_style"]
-    PLOT_DATA_OUT = config["plot_data_out"]
-    ROUND_LEVEL = config["round_level"]
-    RIAA_MODE = config["riaa_mode"]
-    RIAA_INVERSE = config["riaa_inverse"]
-    STR100 = config["str100"]
-    XG7001 = config["xg7001"]
-    NORMALIZE = config["normalize"]
-    FILE0NORM = config["file0norm"]
-    START_F = config["start_f"]
-    END_F = config["end_f"]
-    OVERRIDE_Y_LIMIT = config["override_y_limit"]
-    OVERRIDE_Y_LIMIT_VALUE = config["override_y_limit_value"]
-    LOG_LEVEL = config["log_level"]
+    # find combined range
+    y_new_lims_normalized = np.array([np.min(y_lims_normalized), np.max(y_lims_normalized)])
 
-    if LOG_LEVEL.upper() == 'DEBUG':
-        logger.setLevel(level=logging.DEBUG)
-    if LOG_LEVEL.upper() == 'INFO':
-        logger.setLevel(level=logging.INFO)
+    # denormalize combined range to get new axes
+    new_lim1, new_lim2 = y_new_lims_normalized * y_mags
+    return new_lim1, new_lim2
 
 
-
-    if logging.getLogger(__name__).isEnabledFor(logging.DEBUG):
-        logger.debug(f"Configuration Parameters:")
-        for key, value in config.items():
-            logger.debug(f"  {key}: {value}")
-
-
-    environment = get_environment()
-
-    # Get file data based on environment with memory optimization
-    if environment == 'web':
-        from js import window
-        # File 0 - More efficient data conversion with memory management
-        file0_array = window.js_file0_data.to_py()
-        file0_data = bytes(file0_array)
-        del file0_array  # Free memory immediately
-        
-        # File 1 (if present)
-        if window.js_file1_data:
-            file1_array = window.js_file1_data.to_py()
-            file1_data = bytes(file1_array)
-            del file1_array  # Free memory immediately
-        else:
-            file1_data = None
+def format_freq(x, pos):
+    """Format frequency values with k notation for tick labels"""
+    if x == 0:
+        return '0'
+    elif x >= 1000:
+        # Format with k suffix, remove trailing zeros and decimal point
+        return f'{x/1000:.10g}k'.rstrip('0').rstrip('.')
     else:
-        file0_data = INPUT_FILE_0
-        file1_data = INPUT_FILE_1
+        return f'{x:.10g}'
 
 
-    if EXTRACT_SWEEPS == 1:
-        input_sig_0, input_sig_1, Fs = get_audio(file0_data, environment, EXTRACT_SWEEPS, TEST_RECORD, SAVE_SWEEPS, RIAA_MODE, RIAA_INVERSE, XG7001)
+def _legend_handler():
+    """The legend entry that shows a blue line over a red one."""
+    import matplotlib.pyplot as plt
+    from matplotlib.legend_handler import HandlerBase
 
-        fo0, ao0, fox0, aox0, fo2h0, ao2h0, fo3h0, ao3h0 = createplotdata(input_sig_0, Fs, start_f=START_F, end_f=END_F, str100=STR100, file0norm=FILE0NORM, normalize=NORMALIZE)
+    class AnyObjectHandler(HandlerBase):
+        def create_artists(self, legend, orig_handle,
+                           x0, y0, width, height, fontsize, trans):
 
-        deltaadj = ao0[find_nearest(fo0, NORMALIZE)]
-        deltah0 = round((max(ao0 - deltaadj)), ROUND_LEVEL)
-        deltal0 = abs(round((min(ao0 - deltaadj)), ROUND_LEVEL))
+            l1 = plt.Line2D([x0,y0+width], [0.7*height,0.7*height],
+                               color=orig_handle[0], linestyle=orig_handle[1])
 
-        logger.info(f"Left crosstalk @1kHz: {aox0[find_nearest(fox0, 1000)]:.2f}dB")
+            l2 = plt.Line2D([x0,y0+width], [0.3*height,0.3*height],
+                               color=orig_handle[2], linestyle=orig_handle[3])
+            return [l1, l2]
 
-        fo1, ao1, fox1, aox1, fo2h1, ao2h1, fo3h1, ao3h1 = createplotdata(input_sig_1, Fs, start_f=START_F, end_f=END_F, str100=STR100, file0norm=FILE0NORM, normalize=NORMALIZE)
- 
-        deltaadj = ao1[find_nearest(fo1, NORMALIZE)]
-        deltah1 = round((max(ao1 - deltaadj)), ROUND_LEVEL)
-        deltal1 = abs(round((min(ao1 - deltaadj)), ROUND_LEVEL))
-
-        logger.info(f"Right crosstalk @1kHz: {aox1[find_nearest(fox1, 1000)]:.2f}dB")
-
-        file1_data = '_'
+    return AnyObjectHandler
 
 
-    else:
-        input_sig, _, Fs = get_audio(file0_data, environment, riaa_mode=RIAA_MODE, riaa_inverse=RIAA_INVERSE, xg7001=XG7001)
-        fo0, ao0, fox0, aox0, fo2h0, ao2h0, fo3h0, ao3h0 = createplotdata(input_sig, Fs, start_f=START_F, end_f=END_F, str100=STR100, file0norm=FILE0NORM, normalize=NORMALIZE)
-
-        deltaadj = ao0[find_nearest(fo0, NORMALIZE)]
-        deltah0 = round((max(ao0 - deltaadj)), ROUND_LEVEL)
-        deltal0 = abs(round((min(ao0 - deltaadj)), ROUND_LEVEL))
-
-        if len(aox0) > 0:
-            logger.info(f"Left crosstalk @1kHz: {aox0[find_nearest(fox0, 1000)]:.2f}dB")
+def stamp_text(now):
+    """The stamp in the plot's lower left corner."""
+    return "sjplot.com/online" + "\n" + "SJPlot " + __version__  + "\n" + \
+        now.strftime("%b %d, %Y %H:%M")
 
 
-        if file1_data:
-            input_sig, _, Fs = get_audio(file1_data, environment, riaa_mode=RIAA_MODE, riaa_inverse=RIAA_INVERSE, xg7001=XG7001)
-            fo1, ao1, fox1, aox1, fo2h1, ao2h1, fo3h1, ao3h1 = createplotdata(input_sig, Fs, start_f=START_F, end_f=END_F, str100=STR100, file0norm=FILE0NORM, normalize=NORMALIZE)
-     
-            deltaadj = ao1[find_nearest(fo1, NORMALIZE)]
-            deltah1 = round((max(ao1 - deltaadj)), ROUND_LEVEL)
-            deltal1 = abs(round((min(ao1 - deltaadj)), ROUND_LEVEL))
+def draw_standard(finished, settings=None, now=None, stamp=None):
+    """
+    Draw a standard plot, in one of the five styles.
 
-            if len(aox1) > 0:
-                logger.info(f"Right crosstalk @1kHz: {aox1[find_nearest(fox1, 1000)]:.2f}dB")
+    In:  finished - a list of one or two finished results (from finish_all).
+         The first is drawn blue, the second red.
+         settings - see SETTINGS_DEFAULTS.
+         now - the date and time for the stamp; the current time if not given.
+         stamp - the stamp's whole text, replacing the usual one.
+    Out: a matplotlib figure. Save it with figure_png, then close it with close_figure.
+    """
+    import matplotlib.pyplot as plt
+    from matplotlib.offsetbox import AnchoredText
+    from matplotlib.gridspec import GridSpec
+    from matplotlib.ticker import FuncFormatter
 
+    AnyObjectHandler = _legend_handler()
 
-    if PLOT_DATA_OUT == 1:
-        # Output plot data based on environment
-        plot_filename_base = PLOT_INFO.replace(' / ', '_')
-        if file1_data:
-            output_plot_data(fo0, ao0, aox0, ao2h0, ao3h0,
-                           fo1=fo1, ao1=ao1, aox1=aox1, ao2h1=ao2h1, ao3h1=ao3h1,
-                           environment=environment, filename_base=plot_filename_base)
-        else:
-            output_plot_data(fo0, ao0, aox0, ao2h0, ao3h0,
-                           environment=environment, filename_base=plot_filename_base)
+    settings = _settings(settings, SETTINGS_DEFAULTS)
 
+    PLOT_INFO = settings["plot_info"]
+    EQUIP_INFO = settings["equip_info"]
+    AUTHOR = settings["author"]
+    PLOT_STYLE = settings["plot_style"]
+    NORMALIZE = settings["normalize"]
+    FILE0NORM = 1 if settings["normalize_mode"] == "same_point" else 0
+    START_F = settings["start_f"]
+    END_F = settings["end_f"]
+    OVERRIDE_Y_LIMIT = 1 if settings["override_y_limit_value"] else False
+    OVERRIDE_Y_LIMIT_VALUE = settings["override_y_limit_value"]
+    # The name of a second file given on the command line. There is no command line
+    # now, so it is never set, as it never was on the page.
+    INPUT_FILE_1 = ""
+
+    # The first two finished results, under the names the style blocks use.
+    fo0, ao0 = finished[0]["response"]["f"], finished[0]["response"]["db"]
+    fox0, aox0 = finished[0]["crosstalk"]["f"], finished[0]["crosstalk"]["db"]
+    fo2h0, ao2h0 = finished[0]["h2"]["f"], finished[0]["h2"]["db"]
+    fo3h0, ao3h0 = finished[0]["h3"]["f"], finished[0]["h3"]["db"]
+    deltah0, deltal0 = plus_minus_db(finished[0], settings)
+
+    file1_data = len(finished) > 1
+    if file1_data:
+        fo1, ao1 = finished[1]["response"]["f"], finished[1]["response"]["db"]
+        fox1, aox1 = finished[1]["crosstalk"]["f"], finished[1]["crosstalk"]["db"]
+        fo2h1, ao2h1 = finished[1]["h2"]["f"], finished[1]["h2"]["db"]
+        fo3h1, ao3h1 = finished[1]["h3"]["f"], finished[1]["h3"]["db"]
+        deltah1, deltal1 = plus_minus_db(finished[1], settings)
 
     plt.rcParams["xtick.minor.visible"] =  True
     plt.rcParams["ytick.minor.visible"] =  True
@@ -1439,7 +1405,8 @@ def main():
 
     axs[0].set_title(PLOT_INFO + "\n", fontsize=16)
 
-    now = datetime.now()
+    if now is None:
+        now = datetime.now()
 
     # Position text below bottom axes using blended transform
     # This maintains horizontal position while placing vertically relative to axes
@@ -1458,46 +1425,49 @@ def main():
     fig.text(0.9, y_in_axes_coords, AUTHOR, alpha=.75, fontsize=10,
              ha='right', va='top', transform=trans)
 
+    if stamp is None:
+        stamp = stamp_text(now)
 
-    if environment == 'web':
-        import io
-        import base64
+    plt.figtext(.17, .118, stamp, fontsize=6)
 
-        plt.figtext(.17, .118, "sjplot.com/online" + "\n" + "SJPlot " + __version__  + "\n" + \
-            now.strftime("%b %d, %Y %H:%M"), fontsize=6)
-
-        buf = io.BytesIO()
-        plt.savefig(buf, format='png', dpi=192, bbox_inches='tight', pad_inches=.5)
-        buf.seek(0)
-        img_data = base64.b64encode(buf.read()).decode()
-        buf.close()
-
-        # Call the JavaScript function to update the UI
-        from js import window
-        window.updateUIWithPlotImage(img_data)
-
-        # Close the figure to free memory
-        plt.close(fig)
-
-        return img_data
-
-    else:
-
-        if file1_data:
-            plt.figtext(.17, .118, "SJPlot " + __version__ + "\n" + INPUT_FILE_0 + "\n" + INPUT_FILE_1 + "\n" + \
-                now.strftime("%b %d, %Y %H:%M"), fontsize=6)
-        else:
-            plt.figtext(.17, .118, "SJPlot " + __version__ + "\n" + INPUT_FILE_0 + "\n" + \
-                now.strftime("%b %d, %Y %H:%M"), fontsize=6)
-
-        plt.savefig(PLOT_INFO.replace(' / ', '_') + '.png', bbox_inches='tight', pad_inches=.5, dpi=192)
-        plt.show()
-
-        # Close the figure to free memory
-        plt.close(fig)
-
-    logger.info(f"Done!")
+    return fig
 
 
-if __name__ == "__main__":
-    main()
+def figure_png(fig):
+    """
+    In:  a figure from a draw function.
+    Out: the PNG's bytes.
+    """
+    buf = io.BytesIO()
+    fig.savefig(buf, format='png', dpi=192, bbox_inches='tight', pad_inches=.5)
+    return buf.getvalue()
+
+
+def close_figure(fig):
+    """Close a figure to free its memory."""
+    import matplotlib.pyplot as plt
+    plt.close(fig)
+
+
+def standard_plot(results, settings=None, now=None, stamp=None):
+    """
+    Finish one or two Results and draw them as a standard plot.
+
+    In:  results - a list of one or two Results (not finished). settings - see
+         SETTINGS_DEFAULTS. now, stamp - as draw_standard.
+    Out: {"png": the image's bytes,
+          "csv": one CSV text per result,
+          "plus_minus": one [plus, minus] pair per result}
+    """
+    settings = _settings(settings, SETTINGS_DEFAULTS)
+    finished = finish_all(results, settings)
+    fig = draw_standard(finished, settings, now=now, stamp=stamp)
+    try:
+        png = figure_png(fig)
+    finally:
+        close_figure(fig)
+    return {
+        "png": png,
+        "csv": [csv_text(f) for f in finished],
+        "plus_minus": [[float(x) for x in plus_minus_db(f, settings)] for f in finished],
+    }
