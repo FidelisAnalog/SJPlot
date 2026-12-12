@@ -6,7 +6,7 @@ import ErrorDisplay from './ErrorDisplay.jsx';
 import StandardForm from './StandardForm.jsx';
 import AdvancedForm from './AdvancedForm.jsx';
 import PlotView from './PlotView.jsx';
-import { AUTOMATIC_SETTINGS, DEFAULT_PLOT_INFO, DEFAULT_EQUIP_INFO } from '../config/testRecords.js';
+import { AUTOMATIC_SETTINGS, DEFAULT_PLOT_INFO } from '../config/testRecords.js';
 import { analyseFile, drawStandardPlot } from '../services/pyBridge.js';
 import { fileUrlFromAddress, clearFileFromAddress, fetchWavFromUrl } from '../services/remoteFile.js';
 
@@ -16,7 +16,8 @@ const ONLY_WAV = 'Only WAV files are supported.\n\nFor measurement accuracy, thi
 function drawSettings(s) {
   return {
     plot_info: s.plotInfo || DEFAULT_PLOT_INFO,
-    equip_info: s.equipInfo || DEFAULT_EQUIP_INFO,
+    // A blank equipment line stays blank on the image; the hint is only shown in the box.
+    equip_info: s.equipInfo,
     author: s.author,
     plot_style: Number(s.plotStyle),
     smoothing: 0.5,

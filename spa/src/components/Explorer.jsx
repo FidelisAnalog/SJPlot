@@ -16,6 +16,7 @@ import {
 } from '../plot/comparison.js';
 import { analyseFile, drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
 import { downloadUrl } from '../services/clipboard.js';
+import { loadExplorerSettings, saveExplorerSettings } from '../services/savedSettings.js';
 
 const CHANNEL_NAMES = { L: 'Left', R: 'Right' };
 const STATUS_TEXT = { queued: 'queued…', reading: 'reading…', analysing: 'analysing…' };
@@ -91,10 +92,26 @@ function FileRow({ file, referenceMode, referenceKey, onRename, onRemove, onSet,
  */
 export default function Explorer({ status, active }) {
   const [files, setFiles] = useState([]);
-  const [source, setSource] = useState({ kind: 'recording', testRecord: 'STR100', recordingType: 'withRIAA' });
-  const [view, setView] = useState({
-    smoothing: 0.5, normMode: 'same_point', normalize: '1000', endF: '20000', plotInfo: '', equipInfo: '', author: '',
+  // What each file is, the test record, the recording type, the equipment line and the author
+  // come back as they were left on the last visit. The title does not.
+  const [source, setSource] = useState(() => {
+    const saved = loadExplorerSettings();
+    return {
+      kind: saved.kind === 'sweep' ? 'sweep' : 'recording',
+      testRecord: AUTOMATIC_SETTINGS[saved.testRecord] ? saved.testRecord : 'STR100',
+      recordingType: RECORDING_TYPES.some((type) => type.value === saved.recordingType) ? saved.recordingType : 'withRIAA',
+    };
   });
+  const [view, setView] = useState(() => {
+    const saved = loadExplorerSettings();
+    return {
+      smoothing: 0.5, normMode: 'same_point', normalize: '1000', endF: '20000',
+      plotInfo: '', equipInfo: saved.equipInfo, author: saved.author,
+    };
+  });
+  useEffect(() => {
+    saveExplorerSettings({ ...source, equipInfo: view.equipInfo, author: view.author });
+  }, [source, view.equipInfo, view.author]);
   const [pickedReference, setPickedReference] = useState(null);
   const [finished, setFinished] = useState({}); // curve set key -> finished curves
   const [error, setError] = useState(null);
@@ -203,7 +220,8 @@ export default function Explorer({ status, active }) {
         ...entry.curves, label: entry.file.label, colour: entry.set.colour, show: shownCurves(entry).map((curve) => curve.name),
       }));
       const drawn = await drawComparisonPlot(items, {
-        plot_info: view.plotInfo || 'Comparison', equip_info: view.equipInfo || DEFAULT_EQUIP_INFO, author: view.author,
+        // A blank equipment line stays blank on the image.
+        plot_info: view.plotInfo || 'Comparison', equip_info: view.equipInfo, author: view.author,
         normalize, normalize_mode: view.normMode, reference: Math.max(0, drawable.findIndex((entry) => entry.isReference)),
         start_f: null, end_f: endF, smoothing: view.smoothing,
         // The image covers the region zoomed to on screen. Not zoomed: it is drawn as usual.
