@@ -8,8 +8,8 @@ import { initPyBridge, onStatus } from './services/pyBridge.js';
 import { loadSettings, saveSettings } from './services/savedSettings.js';
 
 const STATUS_COLOURS = { ok: 'success.main', error: 'error.main' };
-// Tab text at one and a half times MUI's usual 0.875rem.
-const TAB_SX = { textTransform: 'none', fontSize: '1.3125rem' };
+// Tab text halfway between MUI's usual 0.875rem and one and a half times that.
+const TAB_SX = { textTransform: 'none', fontSize: '1.09375rem' };
 
 function StatusDot({ state }) {
   return (
