@@ -75,6 +75,7 @@ function advancedRequest(s, file0, file1) {
  * files, its own settings, its own plot and its own error message. Only the author is shared.
  * @param {{ mode: 'standard'|'advanced', active: boolean, settings: object, onSettings: (s: object) => void,
  *           status: { pyReady: boolean, processing: boolean, begin: () => void, done: (text: string) => void, failed: (text: string) => void },
+ *           (this tab's own status: what it reports is kept as this tab's outcome)
  *           link: { note: string, file: {name: string, bytes: Uint8Array}|null, error: string } }} props
  *        active: this tab is the one showing. link: a file named in the page's address.
  */

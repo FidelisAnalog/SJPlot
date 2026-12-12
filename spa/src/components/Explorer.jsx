@@ -138,11 +138,17 @@ export default function Explorer({ status, active, settings, onSettings }) {
     }));
     setFiles((prev) => [...prev, ...items.map(({ file, ...rest }) => rest)]);
 
-    for (const item of items) {
+    // The files added together are one run: its time runs from the first file's start to the
+    // last one's end, and the status line reports the whole of it.
+    const run = { started: 0, failed: 0 };
+    items.forEach((item, index) => {
       queue.current = queue.current.then(async () => {
+        if (index === 0) {
+          run.started = performance.now();
+          status.begin();
+        }
         try {
           if (!item.name.toLowerCase().endsWith('.wav')) throw new Error('Only WAV files are supported.');
-          status.begin();
           patchFile(item.id, { status: 'reading' });
           const bytes = new Uint8Array(await item.file.arrayBuffer());
           patchFile(item.id, { status: 'analysing' });
@@ -158,13 +164,17 @@ export default function Explorer({ status, active, settings, onSettings }) {
             result,
           }));
           patchFile(item.id, { status: 'done', sets, sampleRate: results[0].sample_rate });
-          status.done('Ready');
         } catch (e) {
+          run.failed += 1;
           patchFile(item.id, { status: 'error', error: String(e?.message || e) });
-          status.failed('A file could not be analysed');
+        }
+        if (index === items.length - 1) {
+          const complete = `Analysis complete (${((performance.now() - run.started) / 1000).toFixed(1)} s)`;
+          if (run.failed === 0) status.done(complete);
+          else status.failed(`${complete}, ${run.failed} of ${items.length} ${items.length === 1 ? 'file' : 'files'} failed`);
         }
       });
-    }
+    });
   }, [source, status]);
 
   const removeFile = (id) => setFiles((prev) => prev.filter((f) => f.id !== id));
@@ -229,7 +239,8 @@ export default function Explorer({ status, active, settings, onSettings }) {
         view: zoomRef.current?.() ?? null,
       });
       downloadUrl(`data:image/png;base64,${drawn.png}`, `${base}.png`);
-      status.done('Ready');
+      // Back to the last analysis message, not "Ready".
+      status.resume();
     } catch (e) {
       status.failed('The image could not be drawn');
       setError({ message: String(e?.message || e), traceback: e?.traceback || '' });

@@ -11,6 +11,8 @@ import {
 import { fileUrlFromAddress, clearFileFromAddress, fetchWavFromUrl } from './services/remoteFile.js';
 
 const STATUS_COLOURS = { ok: 'success.main', error: 'error.main' };
+const TABS = ['standard', 'advanced', 'explorer'];
+const READY = { text: 'Ready', state: 'ok' };
 // Tab text halfway between MUI's usual 0.875rem and one and a half times that.
 const TAB_SX = { textTransform: 'none', fontSize: '1.09375rem' };
 
@@ -29,8 +31,10 @@ export default function App() {
   // A file named in the address (?file=...), fetched once and handed to Standard and to Advanced.
   const [link, setLink] = useState({ note: '', file: null, error: '' });
   const [pyReady, setPyReady] = useState(false);
-  const [statusText, setStatusText] = useState('Loading Python runtime...');
-  const [statusState, setStatusState] = useState('loading'); // loading | ok | error
+  // The status line. While Python is loading or something is running it shows the live message.
+  // Otherwise it shows the last outcome of the tab you are on: each tab keeps its own.
+  const [liveText, setLiveText] = useState('Loading Python runtime...');
+  const [outcomes, setOutcomes] = useState({ standard: READY, advanced: READY, explorer: READY });
   const [processing, setProcessing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const statusRef = useRef(null);
@@ -39,14 +43,11 @@ export default function App() {
     onStatus((message) => {
       // Written straight to the page as well, so it shows even while React is waiting on Python.
       if (statusRef.current) statusRef.current.textContent = message;
-      setStatusText(message);
+      setLiveText(message);
     });
     initPyBridge().then(() => {
       setPyReady(true);
-      setStatusState('ok');
     }).catch((e) => {
-      setStatusState('error');
-      setStatusText('Python did not load');
       setLoadError(String(e?.message || e));
     });
   }, []);
@@ -76,13 +77,26 @@ export default function App() {
     },
   });
 
-  const status = useMemo(() => ({
-    pyReady,
-    processing,
-    begin() { setProcessing(true); setStatusState('loading'); },
-    done(text) { setProcessing(false); setStatusState('ok'); setStatusText(text); },
-    failed(text) { setProcessing(false); setStatusState('error'); setStatusText(text); },
-  }), [pyReady, processing]);
+  // One of these per tab. What a tab reports when it finishes is kept as that tab's outcome.
+  const statuses = useMemo(() => Object.fromEntries(TABS.map((name) => {
+    const finish = (text, state) => {
+      setProcessing(false);
+      setOutcomes((previous) => ({ ...previous, [name]: { text, state } }));
+    };
+    return [name, {
+      pyReady,
+      processing,
+      begin() { setLiveText('Starting...'); setProcessing(true); },
+      done(text) { finish(text, 'ok'); },
+      failed(text) { finish(text, 'error'); },
+      /** Finished something that is not an analysis (a download): the tab's outcome stands. */
+      resume() { setProcessing(false); },
+    }];
+  })), [pyReady, processing]);
+
+  let shown = outcomes[tab];
+  if (loadError) shown = { text: 'Python did not load', state: 'error' };
+  else if (!pyReady || processing) shown = { text: liveText, state: 'loading' };
 
   return (
     <Box sx={{ maxWidth: 1100, mx: 'auto', px: { xs: 1.5, sm: 0 }, pb: 6, display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -93,8 +107,8 @@ export default function App() {
 
       {/* Status row */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minHeight: 24 }}>
-        {statusState === 'loading' ? <CircularProgress size={14} /> : <StatusDot state={statusState} />}
-        <Typography ref={statusRef} variant="body2" color="text.secondary">{statusText}</Typography>
+        {shown.state === 'loading' ? <CircularProgress size={14} /> : <StatusDot state={shown.state} />}
+        <Typography ref={statusRef} variant="body2" color="text.secondary">{shown.text}</Typography>
       </Box>
 
       <ErrorDisplay message={loadError} />
@@ -108,13 +122,13 @@ export default function App() {
       {/* All three stay in the page, each with its own files, settings and result, so none loses
           anything when another is shown. */}
       <Box sx={{ display: tab === 'standard' ? 'block' : 'none' }}>
-        <StandardAdvanced mode="standard" active={tab === 'standard'} status={status} link={link} {...withAuthor(standard, setStandard)} />
+        <StandardAdvanced mode="standard" active={tab === 'standard'} status={statuses.standard} link={link} {...withAuthor(standard, setStandard)} />
       </Box>
       <Box sx={{ display: tab === 'advanced' ? 'block' : 'none' }}>
-        <StandardAdvanced mode="advanced" active={tab === 'advanced'} status={status} link={link} {...withAuthor(advanced, setAdvanced)} />
+        <StandardAdvanced mode="advanced" active={tab === 'advanced'} status={statuses.advanced} link={link} {...withAuthor(advanced, setAdvanced)} />
       </Box>
       <Box sx={{ display: tab === 'explorer' ? 'block' : 'none' }}>
-        <Explorer status={status} active={tab === 'explorer'} settings={{ author }} onSettings={(next) => setAuthor(next.author)} />
+        <Explorer status={statuses.explorer} active={tab === 'explorer'} settings={{ author }} onSettings={(next) => setAuthor(next.author)} />
       </Box>
 
       <Footer />
