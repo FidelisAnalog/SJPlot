@@ -149,6 +149,11 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       [full.y, full.y2] = alignedAtZero(main, distortion);
     }
     unzoomed.current = full;
+    // The distortion axis appearing while the amplitude axis is zoomed: its range is worked out
+    // once, to keep 0 dB lined up, and then held like the rest of the zoom.
+    if (full.y2 && zoom.current.y && !zoom.current.y2) {
+      zoom.current = { ...zoom.current, y2: rangesToDraw(full, zoom.current).y2 };
+    }
     const drawn = rangesToDraw(full, zoom.current);
 
     const grid = 'rgba(255,255,255,0.10)';
