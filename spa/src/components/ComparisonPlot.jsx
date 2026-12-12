@@ -71,6 +71,7 @@ function rangeMoved(now, before) {
 export default function ComparisonPlot({ shown, normalize, normalizeMode, active, zoomRef }) {
   const divRef = useRef(null);
   const firstDrawn = useRef(null); // the ranges before any zooming
+  const drawnCurves = useRef(''); // which curves the plot last drew, names aside
   const theme = useTheme();
 
   useEffect(() => {
@@ -115,6 +116,18 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       ranges = alignedAtZero(main, distortion);
     }
 
+    // What is drawn, leaving the names out. While this stays the same (a name was edited, say),
+    // the plot keeps its zoom; when the curves themselves change, it is drawn afresh.
+    const curvesNow = JSON.stringify([normalize, normalizeMode, shown.map((entry) => [
+      entry.key, entry.curves.level,
+      shownCurves(entry).map((curve) => {
+        const data = entry.curves[curve.name];
+        return [curve.name, data.f.length, data.f[0], data.db[0], data.db[data.db.length - 1]];
+      }),
+    ])]);
+    const sameCurves = curvesNow === drawnCurves.current;
+    drawnCurves.current = curvesNow;
+
     const grid = 'rgba(255,255,255,0.10)';
     const line = 'rgba(255,255,255,0.25)';
     const axis = { gridcolor: grid, linecolor: line, zeroline: true, zerolinecolor: line, showline: true };
@@ -130,6 +143,8 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       showlegend: true,
       legend: { orientation: 'h', x: 0, xanchor: 'left', y: -0.16, yanchor: 'top', bgcolor: 'rgba(0,0,0,0)' },
       hovermode: 'x unified',
+      // Plotly keeps the zoom across a redraw for as long as this value does not change.
+      uirevision: curvesNow,
       hoverlabel: { bgcolor: '#121212', font: { color: '#e0e0e0' } },
       xaxis: {
         ...axis, type: 'log', title: { text: 'Frequency (Hz)' }, tickvals: TICKS, ticktext: TICK_TEXT, zeroline: false,
@@ -156,12 +171,13 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       });
     }
 
-    // Drawing again undoes any zoom, so the ranges right after it are the unzoomed ones.
-    firstDrawn.current = null;
+    // New curves are drawn unzoomed, so the ranges right after that are the unzoomed ones.
+    // The same curves keep their zoom, and the unzoomed ranges noted before still stand.
+    if (!sameCurves) firstDrawn.current = null;
     Plotly.react(div, traces, layout, {
       responsive: true, displaylogo: false, doubleClick: 'reset',
       modeBarButtonsToRemove: ['lasso2d', 'select2d', 'toImage', 'autoScale2d'],
-    }).then(() => { firstDrawn.current = rangesShown(div); });
+    }).then(() => { if (!firstDrawn.current) firstDrawn.current = rangesShown(div); });
 
     if (zoomRef) {
       zoomRef.current = () => {
