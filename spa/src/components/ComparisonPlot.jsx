@@ -154,7 +154,11 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
     if (full.y2 && zoom.current.y && !zoom.current.y2) {
       zoom.current = { ...zoom.current, y2: rangesToDraw(full, zoom.current).y2 };
     }
-    const drawn = rangesToDraw(full, zoom.current);
+    // Copies, because Plotly writes the new range into the very array it was given when the
+    // user zooms. Handing it the unzoomed arrays themselves let a zoom overwrite them, and a
+    // reset then had only the zoomed values to go back to.
+    const ranges = rangesToDraw(full, zoom.current);
+    const drawn = { x: [...ranges.x], y: [...ranges.y], y2: ranges.y2 ? [...ranges.y2] : null };
 
     const grid = 'rgba(255,255,255,0.10)';
     const line = 'rgba(255,255,255,0.25)';
