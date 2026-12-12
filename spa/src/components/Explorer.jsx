@@ -103,6 +103,7 @@ export default function Explorer({ status, active }) {
   const nextColour = useRef(0);
   const queue = useRef(Promise.resolve());
   const inputRef = useRef(null);
+  const zoomRef = useRef(null); // set by the plot: gives the zoomed region, or null
 
   const patchFile = (id, patch) => setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)));
 
@@ -203,6 +204,8 @@ export default function Explorer({ status, active }) {
         plot_info: view.plotInfo || 'Comparison', equip_info: view.equipInfo || DEFAULT_EQUIP_INFO, author: view.author,
         normalize, normalize_mode: view.normMode, reference: Math.max(0, drawable.findIndex((entry) => entry.isReference)),
         start_f: null, end_f: endF, smoothing: view.smoothing,
+        // The image covers the region zoomed to on screen. Not zoomed: it is drawn as usual.
+        view: zoomRef.current?.() ?? null,
       });
       downloadUrl(`data:image/png;base64,${drawn.png}`, `${base}.png`);
       status.done('Ready');
@@ -296,7 +299,7 @@ export default function Explorer({ status, active }) {
       <ErrorDisplay message={error?.message} traceback={error?.traceback} />
 
       <Paper sx={{ overflow: 'hidden', display: drawable.length ? 'block' : 'none' }}>
-        <ComparisonPlot shown={drawable} normalize={normalize ?? 1000} normalizeMode={view.normMode} active={active && drawable.length > 0} />
+        <ComparisonPlot shown={drawable} normalize={normalize ?? 1000} normalizeMode={view.normMode} active={active && drawable.length > 0} zoomRef={zoomRef} />
       </Paper>
 
       {drawable.length > 0 && (

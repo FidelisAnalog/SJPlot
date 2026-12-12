@@ -81,6 +81,9 @@ SETTINGS_DEFAULTS = {
     "smoothing": 0.5,                           # the smoothing filter's cutoff; smaller is heavier
     "smoothing_order": 3,                       # the smoothing filter's order
     "override_y_limit_value": None,             # two numbers for the y axis
+    "view": None,                               # comparison image only: the region to draw, as
+                                                # {"x": [low Hz, high Hz], "y": [low dB, high dB],
+                                                #  "y2": [low dB, high dB]}; any of them may be left out
 }
 
 
@@ -1479,6 +1482,9 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
     Out: a matplotlib figure. Save it with figure_png, then close it with close_figure.
 
     Harmonics go on a second axis at the right only when a response is also drawn.
+
+    settings["view"], when given, is the region to draw: the axes take its ranges as they
+    are, in place of the ranges worked out from the curves.
     """
     import matplotlib.pyplot as plt
     from matplotlib.offsetbox import AnchoredText
@@ -1542,10 +1548,18 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
     if outside or any_crosstalk or (any_harmonic and axtwin is None):
         ax.autoscale(enable=True, axis='y')
 
+    # A region to draw replaces the ranges worked out above.
+    view = settings["view"] or {}
+    if view.get("y"):
+        ax.set_ylim(*view["y"])
+
     if axtwin is not None:
-        new_lim1, new_lim2 = align_yaxis(ax, axtwin)
-        ax.set_ylim(new_lim1)
-        axtwin.set_ylim(new_lim2)
+        if view.get("y2"):
+            axtwin.set_ylim(*view["y2"])
+        elif not view.get("y"):
+            new_lim1, new_lim2 = align_yaxis(ax, axtwin)
+            ax.set_ylim(new_lim1)
+            axtwin.set_ylim(new_lim2)
         axtwin.set_ylabel("Distortion (dB)")
 
     ax.set_ylabel("Amplitude (dB)" if (any_response or any_crosstalk or not any_harmonic) else "Distortion (dB)")
@@ -1583,8 +1597,10 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
 
     ax.set_xticks([0,20,50,100,500,1000,5000,10000,20000,50000,100000])
 
-    # X range: everything drawn, plus the standard plot's margin.
-    if x_low:
+    # X range: the region asked for, or everything drawn plus the standard plot's margin.
+    if view.get("x"):
+        ax.set_xlim(*view["x"])
+    elif x_low:
         xmin, xmax = min(x_low), max(x_high)
         if xmin > 0:  # Valid for log scale
             log_xmin = np.log10(xmin)

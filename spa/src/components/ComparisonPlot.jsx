@@ -44,13 +44,33 @@ function alignedAtZero(first, second) {
   return sizes.map((size) => [below * size, above * size]);
 }
 
+/** The ranges the plot is showing now. Frequency is held as its logarithm, as Plotly keeps it. */
+function rangesShown(div) {
+  const layout = div._fullLayout;
+  return {
+    x: layout.xaxis.range.slice(),
+    y: layout.yaxis.range.slice(),
+    y2: layout.yaxis2 ? layout.yaxis2.range.slice() : null,
+  };
+}
+
+function rangeMoved(now, before) {
+  if (!now || !before) return Boolean(now) !== Boolean(before);
+  return Math.abs(now[0] - before[0]) > 1e-9 || Math.abs(now[1] - before[1]) > 1e-9;
+}
+
 /**
  * The explorer's on-screen plot, drawn with Plotly. It zooms; double-click resets.
  * Distortion gets a second axis only when it is drawn together with a response.
- * @param {{ shown: object[], normalize: number, normalizeMode: string, active: boolean }} props
+ * @param {{ shown: object[], normalize: number, normalizeMode: string, active: boolean,
+ *           zoomRef: { current: (() => object|null)|null } }} props
+ *        zoomRef.current is set to a function giving the zoomed region, for the image download:
+ *        { x: [low Hz, high Hz], y: [low dB, high dB], y2: [low dB, high dB] } with only the
+ *        ranges that were zoomed, or null when the plot is as first drawn.
  */
-export default function ComparisonPlot({ shown, normalize, normalizeMode, active }) {
+export default function ComparisonPlot({ shown, normalize, normalizeMode, active, zoomRef }) {
   const divRef = useRef(null);
+  const firstDrawn = useRef(null); // the ranges before any zooming
   const theme = useTheme();
 
   useEffect(() => {
@@ -136,12 +156,29 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       });
     }
 
+    // Drawing again undoes any zoom, so the ranges right after it are the unzoomed ones.
+    firstDrawn.current = null;
     Plotly.react(div, traces, layout, {
       responsive: true, displaylogo: false, doubleClick: 'reset',
       modeBarButtonsToRemove: ['lasso2d', 'select2d', 'toImage', 'autoScale2d'],
-    });
+    }).then(() => { firstDrawn.current = rangesShown(div); });
+
+    if (zoomRef) {
+      zoomRef.current = () => {
+        const before = firstDrawn.current;
+        if (!before || !div._fullLayout) return null;
+        const now = rangesShown(div);
+        const zoom = {};
+        if (rangeMoved(now.x, before.x)) zoom.x = now.x.map((value) => 10 ** value);
+        if (rangeMoved(now.y, before.y) || rangeMoved(now.y2, before.y2)) {
+          zoom.y = now.y;
+          if (now.y2) zoom.y2 = now.y2;
+        }
+        return Object.keys(zoom).length ? zoom : null;
+      };
+    }
     return undefined;
-  }, [shown, normalize, normalizeMode, theme]);
+  }, [shown, normalize, normalizeMode, theme, zoomRef]);
 
   // The plot is laid out while its tab may be hidden; fit it when the tab is shown.
   useEffect(() => {
