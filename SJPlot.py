@@ -624,11 +624,14 @@ def analyse_piece(signal, Fs, file_settings=None, channel=None, sample_rate=None
             if f0 >=minf/fstep and f0 <=maxf/fstep:
                 freq.append(f0*fstep)
                 amp.append(y0[f0])
-            if 2*f0<F/2-2 and f0 > minf/fstep and f0 < maxf/fstep:
+            # The band's own first and last frequencies count, as they do for the response.
+            # (They were left out: "f0 > ... and f0 < ..." where the response has ">=" and "<=",
+            # so no harmonic was ever measured at 20, 45, 50, 90, 100, 980 or 1,000 Hz.)
+            if 2*f0<F/2-2 and f0 >= minf/fstep and f0 <= maxf/fstep:
                 f2 = np.argmax(y0[(2*f0)-2:(2*f0)+2])
                 freq2h.append(f0*fstep)
                 amp2h.append(y0[2*f0-2+f2])
-            if 3*f0<F/2-2 and f0 > minf/fstep and f0 < maxf/fstep:
+            if 3*f0<F/2-2 and f0 >= minf/fstep and f0 <= maxf/fstep:
                 f3 = np.argmax(y0[(3*f0)-2:(3*f0)+2])
                 freq3h.append(f0*fstep)
                 amp3h.append(y0[3*f0-2+f3])
