@@ -6,7 +6,6 @@ import Explorer from './components/Explorer.jsx';
 import Footer from './components/Footer.jsx';
 import { initPyBridge, onStatus } from './services/pyBridge.js';
 import { loadSettings, saveSettings } from './services/savedSettings.js';
-import { SITE } from './theme/ThemeProvider.jsx';
 
 const STATUS_COLOURS = { ok: 'success.main', error: 'error.main' };
 // Tab text at one and a half times MUI's usual 0.875rem.
@@ -59,7 +58,7 @@ export default function App() {
   return (
     <Box sx={{ maxWidth: 1100, mx: 'auto', px: { xs: 1.5, sm: 0 }, pb: 6, display: 'flex', flexDirection: 'column', gap: 2 }}>
       <Box>
-        <Typography variant="h5" role="heading" aria-level={1} sx={{ fontWeight: 600, color: SITE.heading }}>SJPlot</Typography>
+        <Typography variant="h5" role="heading" aria-level={1} sx={{ fontWeight: 600 }}>SJPlot</Typography>
         <Typography variant="body2" color="text.secondary">Phono Cartridge Frequency Response Analysis</Typography>
       </Box>
 
