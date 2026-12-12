@@ -83,6 +83,7 @@ export const baseName = (fileName) => fileName.replace(/\.[^.]+$/, '');
  * are named after the cartridges.
  *
  * A file on its own, or one with no words left, keeps its full name.
+ * Leading zeros on a value are dropped: "055pF" is shown as "55pF".
  *
  * @param {string[]} fileNames
  * @returns {string[]} One name per file, in the same order.
@@ -92,5 +93,8 @@ export function namesByWhatDiffers(fileNames) {
   if (full.length < 2) return full;
   const words = full.map((name) => name.split(/[_\-\s]+/).filter(Boolean));
   const shared = words[0].filter((word) => words.every((list) => list.includes(word)));
-  return words.map((list, index) => list.filter((word) => !shared.includes(word)).join(' ') || full[index]);
+  // A value written with leading zeros, such as "055pF", is shown without them: "55pF".
+  // Only a number followed by its unit is touched; a word that is all digits is left alone.
+  const tidy = (word) => (/^\d+(\.\d+)?[A-Za-z]+$/.test(word) ? word.replace(/^0+(?=\d)/, '') : word);
+  return words.map((list, index) => list.filter((word) => !shared.includes(word)).map(tidy).join(' ') || full[index]);
 }
