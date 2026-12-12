@@ -12,7 +12,7 @@ import {
   AUTOMATIC_SETTINGS, DEFAULT_EQUIP_INFO, RECORDING_TYPES, TEST_RECORDS,
 } from '../config/testRecords.js';
 import {
-  CURVES, SMOOTHING_CHOICES, colourOf, comparisonCsv, shownCurves, shownSets,
+  CURVES, SMOOTHING_CHOICES, baseName, colourOf, comparisonCsv, namesByWhatDiffers, shownCurves, shownSets,
 } from '../plot/comparison.js';
 import { analyseFile, drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
 import { downloadUrl } from '../services/clipboard.js';
@@ -132,7 +132,9 @@ export default function Explorer({ status, active, settings, onSettings }) {
     const automatic = AUTOMATIC_SETTINGS[source.testRecord];
     const riaa = automatic[source.recordingType];
     const items = chosen.map((file) => ({
-      id: nextId.current++, file, name: file.name, label: file.name.replace(/\.[^.]+$/, ''), status: 'queued', sets: [],
+      // label is only what the user has typed; until they type one (renamed), the file is named
+      // by what sets it apart from the others loaded. See namedFiles below.
+      id: nextId.current++, file, name: file.name, label: baseName(file.name), renamed: false, status: 'queued', sets: [],
       // The record and recording type are the ones chosen when the file was added.
       settings: { kind: source.kind, test_record: source.testRecord, riaa_mode: riaa.mode, riaa_inverse: riaa.inverse },
     }));
@@ -178,7 +180,17 @@ export default function Explorer({ status, active, settings, onSettings }) {
   }, [source, status]);
 
   const removeFile = (id) => setFiles((prev) => prev.filter((f) => f.id !== id));
-  const renameFile = (id, label) => patchFile(id, { label });
+  // A name the user types is theirs: it is never worked out again.
+  const renameFile = (id, label) => patchFile(id, { label, renamed: true });
+
+  // Each file named by what sets it apart from the others loaded, worked out again whenever
+  // files come or go. Files that failed take no part, and keep their full names.
+  const namedFiles = useMemo(() => {
+    const taking = files.filter((file) => file.status !== 'error');
+    const names = namesByWhatDiffers(taking.map((file) => file.name));
+    const byId = new Map(taking.map((file, index) => [file.id, names[index]]));
+    return files.map((file) => (file.renamed || !byId.has(file.id) ? file : { ...file, label: byId.get(file.id) }));
+  }, [files]);
   const patchSet = (key, patch) => setFiles((prev) => prev.map((f) => ({
     ...f, sets: f.sets.map((set) => (set.key === key ? { ...set, ...patch } : set)),
   })));
@@ -215,8 +227,8 @@ export default function Explorer({ status, active, settings, onSettings }) {
   }, [resultsKey, view.smoothing, view.normMode, normalize, endF, referenceIndex]);
 
   const shown = useMemo(
-    () => shownSets(files, finished, referenceKey, referenceMode),
-    [files, finished, referenceKey, referenceMode],
+    () => shownSets(namedFiles, finished, referenceKey, referenceMode),
+    [namedFiles, finished, referenceKey, referenceMode],
   );
   // Kept the same from one render to the next unless the curves change. A new list each time
   // made the plot draw itself again on every render, which threw away the zoom.
@@ -293,7 +305,7 @@ export default function Explorer({ status, active, settings, onSettings }) {
 
       {files.length > 0 && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-          {files.map((file) => (
+          {namedFiles.map((file) => (
             <FileRow
               key={file.id} file={file} referenceMode={referenceMode} referenceKey={referenceKey}
               onRename={renameFile} onRemove={removeFile} onSet={patchSet} onReference={setPickedReference}

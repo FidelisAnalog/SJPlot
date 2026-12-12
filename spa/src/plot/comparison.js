@@ -70,3 +70,27 @@ export function comparisonCsv(shown) {
   }
   return `${lines.join('\r\n')}\r\n`;
 }
+
+/** A file's name without its ending: "VM740ML-STR100_30k-105pF_R.wav" -> "VM740ML-STR100_30k-105pF_R". */
+export const baseName = (fileName) => fileName.replace(/\.[^.]+$/, '');
+
+/**
+ * Names for a set of files, each by what sets it apart from the others.
+ *
+ * Every file name is split into words at "_", "-" and spaces. Words that all the files share
+ * are dropped; what is left, in order, is that file's name. So six recordings that differ only
+ * in their load resistance are named "30k", "33k", ... and two that differ only in the cartridge
+ * are named after the cartridges.
+ *
+ * A file on its own, or one with no words left, keeps its full name.
+ *
+ * @param {string[]} fileNames
+ * @returns {string[]} One name per file, in the same order.
+ */
+export function namesByWhatDiffers(fileNames) {
+  const full = fileNames.map(baseName);
+  if (full.length < 2) return full;
+  const words = full.map((name) => name.split(/[_\-\s]+/).filter(Boolean));
+  const shared = words[0].filter((word) => words.every((list) => list.includes(word)));
+  return words.map((list, index) => list.filter((word) => !shared.includes(word)).join(' ') || full[index]);
+}
