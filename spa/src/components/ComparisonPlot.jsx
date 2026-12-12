@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import Plotly from 'plotly.js-dist-min';
 import { useTheme } from '@mui/material/styles';
 import { colourOf, shownCurves } from '../plot/comparison.js';
@@ -44,35 +44,64 @@ function alignedAtZero(first, second) {
   return sizes.map((size) => [below * size, above * size]);
 }
 
-/** The ranges the plot is showing now. Frequency is held as its logarithm, as Plotly keeps it. */
-function rangesShown(div) {
-  const layout = div._fullLayout;
-  return {
-    x: layout.xaxis.range.slice(),
-    y: layout.yaxis.range.slice(),
-    y2: layout.yaxis2 ? layout.yaxis2.range.slice() : null,
-  };
-}
-
-function rangeMoved(now, before) {
-  if (!now || !before) return Boolean(now) !== Boolean(before);
-  return Math.abs(now[0] - before[0]) > 1e-9 || Math.abs(now[1] - before[1]) > 1e-9;
+/**
+ * The ranges to draw: the user's zoom where there is one, otherwise the unzoomed range.
+ * A zoom made on the amplitude axis before the distortion axis appeared is carried over to the
+ * distortion axis, so 0 dB stays lined up on both.
+ * Frequency ranges are held as logarithms, as Plotly keeps them.
+ */
+function rangesToDraw(unzoomed, zoom) {
+  const x = zoom.x ?? unzoomed.x;
+  const y = zoom.y ?? unzoomed.y;
+  let y2 = null;
+  if (unzoomed.y2) {
+    if (zoom.y2) {
+      y2 = zoom.y2;
+    } else if (zoom.y) {
+      const size = unzoomed.y[1] - unzoomed.y[0];
+      const size2 = unzoomed.y2[1] - unzoomed.y2[0];
+      y2 = zoom.y.map((value) => unzoomed.y2[0] + ((value - unzoomed.y[0]) / size) * size2);
+    } else {
+      y2 = unzoomed.y2;
+    }
+  }
+  return { x, y, y2 };
 }
 
 /**
- * The explorer's on-screen plot, drawn with Plotly. It zooms; double-click resets.
+ * The explorer's on-screen plot, drawn with Plotly.
  * Distortion gets a second axis only when it is drawn together with a response.
+ *
+ * The zoom belongs to the user. Once they zoom, nothing else moves it: not a redraw, not new
+ * curves, not a download. It goes back only when they reset it, by double-clicking the plot or
+ * with the "Reset zoom" button on the plot.
+ *
  * @param {{ shown: object[], normalize: number, normalizeMode: string, active: boolean,
  *           zoomRef: { current: (() => object|null)|null } }} props
  *        zoomRef.current is set to a function giving the zoomed region, for the image download:
  *        { x: [low Hz, high Hz], y: [low dB, high dB], y2: [low dB, high dB] } with only the
- *        ranges that were zoomed, or null when the plot is as first drawn.
+ *        ranges that are zoomed, or null when the plot is not zoomed.
  */
 export default function ComparisonPlot({ shown, normalize, normalizeMode, active, zoomRef }) {
   const divRef = useRef(null);
-  const firstDrawn = useRef(null); // the ranges before any zooming
-  const drawnCurves = useRef(''); // which curves the plot last drew, names aside
+  const zoom = useRef({});          // the ranges the user has zoomed to; empty when not zoomed
+  const unzoomed = useRef(null);    // the unzoomed ranges for what is drawn now
+  const moving = useRef(false);     // true while this code, not the user, is moving the ranges
+  const listening = useRef(false);
   const theme = useTheme();
+
+  const resetZoom = useCallback(() => {
+    const div = divRef.current;
+    if (!div || !unzoomed.current) return;
+    zoom.current = {};
+    const full = unzoomed.current;
+    moving.current = true;
+    Plotly.relayout(div, {
+      'xaxis.range': full.x.slice(),
+      'yaxis.range': full.y.slice(),
+      ...(full.y2 ? { 'yaxis2.range': full.y2.slice() } : {}),
+    }).finally(() => { moving.current = false; });
+  }, []);
 
   useEffect(() => {
     const div = divRef.current;
@@ -104,34 +133,27 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       });
     }
 
-    // With two axes, line 0 dB up on both. The amplitude axis starts from +/-5 dB, as in the image,
-    // unless a response goes outside that or crosstalk is drawn.
-    let ranges = null;
+    // The unzoomed ranges. With two axes, 0 dB is lined up on both, and the amplitude axis
+    // starts from +/-5 dB, as in the image, unless a response goes outside that or crosstalk is drawn.
+    const xs = traces.flatMap((trace) => [trace.x[0], trace.x[trace.x.length - 1]]);
+    const full = {
+      x: xs.length ? [Math.log10(Math.min(...xs)), Math.log10(Math.max(...xs))] : [Math.log10(20), Math.log10(20000)],
+      y: extent(traces) ?? [-5, 5],
+      y2: null,
+    };
     if (secondAxis) {
-      const amplitude = traces.filter((trace) => trace.yaxis === 'y');
       const distortion = extent(traces.filter((trace) => trace.yaxis === 'y2'));
-      let main = extent(amplitude);
+      let main = extent(traces.filter((trace) => trace.yaxis === 'y'));
       const within = main[0] >= -5 && main[1] <= 5;
       if (within && !kinds.includes('crosstalk')) main = [-5, 5];
-      ranges = alignedAtZero(main, distortion);
+      [full.y, full.y2] = alignedAtZero(main, distortion);
     }
-
-    // What is drawn, leaving the names out. While this stays the same (a name was edited, say),
-    // the plot keeps its zoom; when the curves themselves change, it is drawn afresh.
-    const curvesNow = JSON.stringify([normalize, normalizeMode, shown.map((entry) => [
-      entry.key, entry.curves.level,
-      shownCurves(entry).map((curve) => {
-        const data = entry.curves[curve.name];
-        return [curve.name, data.f.length, data.f[0], data.db[0], data.db[data.db.length - 1]];
-      }),
-    ])]);
-    const sameCurves = curvesNow === drawnCurves.current;
-    drawnCurves.current = curvesNow;
+    unzoomed.current = full;
+    const drawn = rangesToDraw(full, zoom.current);
 
     const grid = 'rgba(255,255,255,0.10)';
     const line = 'rgba(255,255,255,0.25)';
     const axis = { gridcolor: grid, linecolor: line, zeroline: true, zerolinecolor: line, showline: true };
-    const xs = traces.flatMap((trace) => [trace.x[0], trace.x[trace.x.length - 1]]);
     const inRange = xs.length > 0 && normalize >= Math.min(...xs) && normalize <= Math.max(...xs);
 
     const layout = {
@@ -143,20 +165,19 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       showlegend: true,
       legend: { orientation: 'h', x: 0, xanchor: 'left', y: -0.16, yanchor: 'top', bgcolor: 'rgba(0,0,0,0)' },
       hovermode: 'x unified',
-      // Plotly keeps the zoom across a redraw for as long as this value does not change.
-      uirevision: curvesNow,
       hoverlabel: { bgcolor: '#121212', font: { color: '#e0e0e0' } },
       xaxis: {
         ...axis, type: 'log', title: { text: 'Frequency (Hz)' }, tickvals: TICKS, ticktext: TICK_TEXT, zeroline: false,
+        range: drawn.x, autorange: false,
       },
       yaxis: {
         ...axis, title: { text: anyResponse || !anyHarmonic ? 'Amplitude (dB)' : 'Distortion (dB)' },
-        ...(ranges ? { range: ranges[0], autorange: false } : { autorange: true }),
+        range: drawn.y, autorange: false,
       },
       ...(secondAxis ? {
         yaxis2: {
           ...axis, title: { text: 'Distortion (dB)' }, overlaying: 'y', side: 'right', showgrid: false, zeroline: false,
-          range: ranges[1], autorange: false,
+          range: drawn.y2, autorange: false,
         },
       } : {}),
       // The normalise marker: an "x" at 0 dB when every curve is set to the same point, otherwise a line.
@@ -171,30 +192,46 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       });
     }
 
-    // New curves are drawn unzoomed, so the ranges right after that are the unzoomed ones.
-    // The same curves keep their zoom, and the unzoomed ranges noted before still stand.
-    if (!sameCurves) firstDrawn.current = null;
     Plotly.react(div, traces, layout, {
-      responsive: true, displaylogo: false, doubleClick: 'reset',
-      modeBarButtonsToRemove: ['lasso2d', 'select2d', 'toImage', 'autoScale2d'],
-    }).then(() => { if (!firstDrawn.current) firstDrawn.current = rangesShown(div); });
+      responsive: true,
+      displaylogo: false,
+      // Double-click is handled below, so it goes back to the unzoomed ranges worked out here.
+      doubleClick: false,
+      modeBarButtonsToRemove: ['lasso2d', 'select2d', 'toImage', 'autoScale2d', 'resetScale2d'],
+      modeBarButtonsToAdd: [{ name: 'Reset zoom', title: 'Reset zoom', icon: Plotly.Icons.home, click: resetZoom }],
+    }).then(() => {
+      if (listening.current) return;
+      listening.current = true;
+      // The user moved a range: box zoom, pan, an axis drag, or the plot's zoom buttons.
+      div.on('plotly_relayout', (changes) => {
+        if (moving.current || !changes) return;
+        const keys = Object.keys(changes);
+        if (keys.some((key) => key.endsWith('.autorange'))) { resetZoom(); return; }
+        const showing = div._fullLayout;
+        const next = { ...zoom.current };
+        if (keys.some((key) => key.startsWith('xaxis.range'))) next.x = showing.xaxis.range.slice();
+        if (keys.some((key) => key.startsWith('yaxis.range'))) next.y = showing.yaxis.range.slice();
+        if (keys.some((key) => key.startsWith('yaxis2.range')) && showing.yaxis2) next.y2 = showing.yaxis2.range.slice();
+        zoom.current = next;
+      });
+      div.on('plotly_doubleclick', resetZoom);
+    });
 
     if (zoomRef) {
       zoomRef.current = () => {
-        const before = firstDrawn.current;
-        if (!before || !div._fullLayout) return null;
-        const now = rangesShown(div);
-        const zoom = {};
-        if (rangeMoved(now.x, before.x)) zoom.x = now.x.map((value) => 10 ** value);
-        if (rangeMoved(now.y, before.y) || rangeMoved(now.y2, before.y2)) {
-          zoom.y = now.y;
-          if (now.y2) zoom.y2 = now.y2;
+        const held = zoom.current;
+        const region = {};
+        if (held.x) region.x = held.x.map((value) => 10 ** value);
+        if (held.y || held.y2) {
+          const ranges = rangesToDraw(unzoomed.current, held);
+          region.y = ranges.y;
+          if (ranges.y2) region.y2 = ranges.y2;
         }
-        return Object.keys(zoom).length ? zoom : null;
+        return Object.keys(region).length ? region : null;
       };
     }
     return undefined;
-  }, [shown, normalize, normalizeMode, theme, zoomRef]);
+  }, [shown, normalize, normalizeMode, theme, zoomRef, resetZoom]);
 
   // The plot is laid out while its tab may be hidden; fit it when the tab is shown.
   useEffect(() => {
