@@ -34,15 +34,10 @@ export default function AdvancedForm({ values, onChange, disabled, records }) {
           onChange={set('author')} autoComplete="off" slotProps={SHRINK} />
       </Section>
 
-      <Section title="Sweep Extraction">
-        <TextField {...field} select label="Test record (for sweep finding and record corrections)"
+      <Section title="Test Record">
+        <TextField {...field} select label="Test record (for record corrections)"
           value={values.testRecord} onChange={set('testRecord')}>
           {records.map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
-        </TextField>
-        <TextField {...field} select label="Sweep Extraction" value={values.extractSweeps ? 1 : 0}
-          onChange={set('extractSweeps', (v) => Number(v) === 1)}>
-          <MenuItem value={0}>No Extraction</MenuItem>
-          <MenuItem value={1}>Extract Sweeps</MenuItem>
         </TextField>
       </Section>
 

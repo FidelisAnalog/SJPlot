@@ -23,14 +23,14 @@ function drawSettings(s) {
   };
 }
 
-/** What Standard sends: the defaults, sweeps always extracted, always normalized at 1 kHz. */
+/** What Standard sends: the defaults, always normalized at 1 kHz. */
 function standardRequest(s, file0) {
   return {
     files: [{
       bytes: file0.bytes,
       // The record and the recording type: the engine takes the RIAA settings from its records table.
       settings: {
-        id: 0, name: file0.name, kind: 'recording', test_record: s.testRecord,
+        id: 0, name: file0.name, test_record: s.testRecord,
         recording_type: engineRecordingType(s.recordingType),
       },
     }],
@@ -42,24 +42,22 @@ function standardRequest(s, file0) {
 }
 
 /**
- * What Advanced sends. "Relative" is the engine's "balance" for one extracted recording, and
- * "reference" (the first file) for separate files. "Absolute" is "same_point".
- * The second file is used only with extraction off.
+ * What Advanced sends. "Relative" is the engine's "reference" with the first curve: the first
+ * curve sets the level for both. "Absolute" is "same_point".
  */
 function advancedRequest(s, file0, file1) {
   const fileSettings = (id, file) => ({
     bytes: file.bytes,
     settings: {
-      id, name: file.name, kind: s.extractSweeps ? 'recording' : 'sweep', test_record: s.testRecord,
+      id, name: file.name, test_record: s.testRecord,
       riaa_mode: Number(s.riaaMode), riaa_inverse: s.riaaInverse,
     },
   });
   const files = [fileSettings(0, file0)];
-  if (!s.extractSweeps && file1) files.push(fileSettings(1, file1));
+  if (file1) files.push(fileSettings(1, file1));
 
   const whole = (text) => (String(text).trim() === '' ? null : parseInt(text, 10));
-  let mode = 'same_point';
-  if (s.normMode !== 'absolute') mode = s.extractSweeps ? 'balance' : 'reference';
+  const mode = s.normMode === 'absolute' ? 'same_point' : 'reference';
 
   return {
     files,

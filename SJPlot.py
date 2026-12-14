@@ -12,8 +12,10 @@ The steps for one file, in order:
 
     read_wav(source)                                     -> audio, rate
     resample_and_equalize(audio, rate, file_settings)    -> audio, rate
-    extract_sweeps(audio, rate, file_settings)           -> sweeps
+    extract_sweeps(audio, rate)                          -> sweeps, found by find_sweeps
     analyze_sweep(sweep, rate, file_settings)            -> one measurement
+
+Every file takes that one path. No setting chooses another.
 
     analysis_steps(source, file_settings)   those four as one sequence that names each step
     analyze_file(source, file_settings)     the same sequence run straight through -> measurements
@@ -33,7 +35,10 @@ A sweep is one stretch of audio that holds one sweep:
 
     {"signal":    the samples of the channel that carries the sweep,
      "crosstalk": the other channel over the same stretch, or None for a mono file,
-     "channel":   "L", "R", or None when nothing in the file says which}
+     "channel":   "L", "R", or None when nothing in the file says which,
+     "number":    its place among the file's sweeps, in time order, from 1,
+     "start_time", "end_time":              where in the file it was found, in seconds,
+     "first_frequency", "last_frequency":   the tone's frequency at its start and at its end, Hz}
 
 A curve is its own list of frequencies and its levels:
 
@@ -46,7 +51,8 @@ A measurement is one sweep's four curves, by name, with what is known about the 
 It is plain data that can be written as JSON:
 
     {"id": ..., "label": ..., "file_name": ..., "channel": "L" | "R" | None,
-     "sample_rate": <the file's own rate>, "test_record": ..., "extracted": True | False,
+     "sample_rate": <the file's own rate>, "test_record": ...,
+     "number", "start_time", "end_time", "first_frequency", "last_frequency": as its sweep's,
      "response":  a curve,
      "crosstalk": a curve; empty for a mono file,
      "h2":        a curve, the 2nd harmonic,
@@ -56,7 +62,7 @@ Its curves are as analyzed: before smoothing and before normalizing.
 """
 
 from scipy.signal import sosfiltfilt, iirfilter, lfilter, resample, hilbert, butter
-from scipy.ndimage import uniform_filter1d
+from scipy.ndimage import uniform_filter1d, median_filter
 from scipy.io.wavfile import read
 from itertools import chain
 from datetime import datetime
@@ -83,7 +89,6 @@ FILE_DEFAULTS = {
     "id": None,             # the caller's own id for the file; ties a recording's L and R together
     "label": "",            # shown in a comparison's legend
     "name": "",             # the file's name
-    "kind": "recording",    # "recording": find and cut the sweeps. "sweep": the file is already cut
     "test_record": "",      # the record, as the records table names it
     "recording_type": None, # "with_riaa" or "without_riaa": take the RIAA settings from the record's
                             # row in the records table. None: use riaa_mode and riaa_inverse as given
@@ -211,7 +216,7 @@ def riaa_settings(file_settings):
         raise ValueError(f"Unknown recording type: {recording_type}")
     record = record_of(file_settings["test_record"])
     if record is None:
-        raise ValueError("Invalid test record.")
+        raise ValueError(f"Unknown test record: {file_settings['test_record']}")
     return record[recording_type]
 
 
@@ -310,357 +315,375 @@ def resample_and_equalize(audio, Fs, file_settings=None):
 # ---------------------------------------------------------------------------
 # Finding the sweeps
 # ---------------------------------------------------------------------------
+#
+# A sweep is one tone whose frequency glides steadily one way. It is present for as long as
+# the strongest thing in the recording is a tone that carries on from one moment to the next
+# and keeps moving one way. No level is compared with an earlier level, so a dip or a rolloff
+# in the cartridge's response cannot end a sweep. Nothing here knows the record, or assumes
+# where in the file a sweep is, what comes before it, where it starts or ends, or how long it is.
+#
+# The parts, in the order they run:
+#   _track          Once per frame: the strongest tone in each channel, and how much stronger
+#                   that channel is than the other at that tone.
+#   _stretches      The stretches of the track that carry on from frame to frame and keep
+#                   moving one way.
+#   _scan_outward   From each end of a stretch, step outward in frames sized to the tone, for
+#                   as long as the strongest thing in the frame is where the tone should be.
+#   _place_edge     Place the start or the end inside the last frame the tone was seen in.
+#   find_sweeps     Those four, for every channel; a stretch that is the other channel's
+#                   sweep heard faintly in this one is dropped.
 
-def find_sweeps(signal, Fs, test_record):
+TRACK_FRAME_S = 0.050              # the track has one reading per frame of this length
+TRACK_FRAMES_AT_ONCE = 400         # how many frames are transformed in one go
+TRACK_MEDIAN_FRAMES = 5            # a running median over this many frames, so that a tick cannot break the track
+TRACK_LINK_OCTAVES = 0.12          # a tone that carries on moves less than this from one frame to the next
+TRACK_SLOPE_HALF_S = 0.25          # how fast the tone is moving is read across this long each side of a frame
+TRACK_MOVING_OCTAVES_PER_S = 0.03  # "moving": at least this fast
+TRACK_GAP_S = 0.3                  # frames that are moving, no further apart than this, are one stretch
+SWEEP_MIN_S = 3.0                  # a sweep lasts at least this long
+SWEEP_MIN_OCTAVES = 1.0            # and covers at least this much
+
+LOW_TONE_HZ = 150.0                # below this a 50 ms frame cannot tell the frequency,
+LOW_TONE_DECIMATE = 16             # so it is read again on a copy at 1/16 of the rate,
+LOW_TONE_FRAME_S = 0.200           # in frames of this length
+
+CROSSTALK_MARGIN_DB = -6           # a stretch this much weaker than the other channel is that channel's sweep, heard here
+
+SCAN_INSIDE_FRAMES = 2             # the outward scan starts this many track frames inside each end of a stretch
+SCAN_CYCLES = 8                    # its frames are this many cycles of the tone long,
+SCAN_FRAME_MIN_S = 0.010           # and at least this long, which is the analysis's own shortest window
+SCAN_STEPS_PER_FRAME = 8           # it moves on by this fraction of a frame at a time
+SCAN_LINES_OFF = 1.5               # the tone is "seen" within this many spectrum lines of where it should be,
+SCAN_DRIFT_ALLOWED = 0.25          # plus this share of how far it should have moved since it was last seen
+SCAN_LOST_S = 0.3                  # the tone is gone for good when it has not been seen for this long,
+SCAN_LOST_FRAMES = 3               # or for this many frames, whichever is longer
+
+EDGE_REACH_S = 0.4                 # the level is looked at this far each side of the last frame
+EDGE_APART_S = 0.1                 # "inside" and "outside" are read from this far away from that frame, over twice this
+EDGE_STEP_DB = 20.0                # a real start or stop: the level in the tone's band changes by at least this much
+EDGE_BAND = 1.5                    # the tone's band: from the tone's frequency divided by this, to it times this
+EDGE_SMOOTH_MIN_S = 0.002          # the level is smoothed over one cycle of the tone, and at least this long
+EDGE_PILOT_ABOVE = 4.0             # at a start, something else may have only just stopped (a pilot tone): looked for above this many times the tone
+
+
+def _strongest_line(spectra, lowest=1):
     """
-    Cut the left and right sweeps out of a full recording of a test record.
-
-    In:  signal - the whole stereo recording. Fs - its rate. test_record - which record.
-    Out: left piece, right piece. Each is two columns: the sweep's own channel first,
-         the other channel (its crosstalk) second.
+    For each spectrum (a row): its strongest line, and how far the true peak lies from that
+    line, from -0.5 to 0.5 of a line, by a parabola through the logs of the line and its
+    two neighbors.
     """
+    line = np.argmax(spectra[:, lowest:-1], axis=1) + lowest
+    row = np.arange(len(spectra))
+    below, at, above = (np.log(spectra[row, line + d] + 1e-12) for d in (-1, 0, 1))
+    bend = below - 2*at + above
+    offset = np.clip(np.where(np.abs(bend) > 1e-12, 0.5*(below - above)/bend, 0.0), -0.5, 0.5)
+    return line, offset
 
-    def find_burst_bounds(signal, Fs, tone_freq=1000, min_duration=1.0, threshold=0.3, search_duration=30.0):
-        """
-        Find pilot tone burst using Hilbert envelope method.
-        More robust and sample-rate independent than peak-spacing method.
-        
-        Parameters:
-        - signal: input audio signal
-        - Fs: sample rate
-        - tone_freq: expected pilot tone frequency (default 1000 Hz)
-        - min_duration: minimum duration in seconds for valid burst (default 1.0s)
-        - threshold: normalized envelope threshold (default 0.3 = 30% of peak)
-        - search_duration: duration to search in seconds (default 30s)
-        
-        Returns:
-        - start_sample: sample index where burst starts
-        - end_sample: sample index where burst ends
-        """
-        # Only process first search_duration seconds to keep processing fast
-        search_samples = int(search_duration * Fs)
-        if len(signal) > search_samples:
-            logger.debug(f"Limiting search to first {search_duration}s ({search_samples} samples)")
-            signal_search = signal[:search_samples]
+
+def _track(audio, Fs):
+    """
+    The strongest tone in each channel, once per frame.
+
+    In:  audio - samples by channels. Fs - its rate.
+    Out: frequency - channels by frames, Hz.
+         margin - channels by frames: how much stronger this channel is than the other at
+         that tone, dB. 99 when there is no other channel.
+    """
+    N = int(TRACK_FRAME_S*Fs)
+    frames = len(audio)//N
+    channels = audio.shape[1]
+    window = np.hanning(N)
+    frequency = np.zeros((channels, frames))
+    margin = np.full((channels, frames), 99.0)
+
+    for a in range(0, frames, TRACK_FRAMES_AT_ONCE):
+        b = min(frames, a + TRACK_FRAMES_AT_ONCE)
+        row = np.arange(b - a)
+        spectra = [np.abs(np.fft.rfft(audio[a*N:b*N, c].reshape(b - a, N)*window, axis=1)) for c in range(channels)]
+        for c in range(channels):
+            line, offset = _strongest_line(spectra[c])
+            frequency[c, a:b] = (line + offset)*Fs/N
+            if channels == 2:
+                margin[c, a:b] = 20*np.log10((spectra[c][row, line] + 1e-12)/(spectra[1 - c][row, line] + 1e-12))
+
+    # Low tones again, in longer frames on a slower copy.
+    low_rate = Fs/LOW_TONE_DECIMATE
+    low_N = int(LOW_TONE_FRAME_S*low_rate)
+    hop = int(TRACK_FRAME_S*low_rate)
+    low_window = np.hanning(low_N)
+    for c in range(channels):
+        count = len(audio)//LOW_TONE_DECIMATE
+        slow = audio[:count*LOW_TONE_DECIMATE, c].reshape(count, LOW_TONE_DECIMATE).mean(axis=1)
+        starts = np.arange(frames)*hop + hop//2 - low_N//2
+        which = np.where((starts >= 0) & (starts + low_N <= len(slow)) & (frequency[c] < 2*LOW_TONE_HZ))[0]
+        if len(which) == 0:
+            continue
+        spectra = np.abs(np.fft.rfft(slow[starts[which][:, None] + np.arange(low_N)[None, :]]*low_window, axis=1))
+        line, offset = _strongest_line(spectra, lowest=2)
+        low = (line + offset)*low_rate/low_N
+        use = low < LOW_TONE_HZ
+        frequency[c, which[use]] = low[use]
+
+    return frequency, margin
+
+
+def _stretches(frequency):
+    """
+    The stretches of one channel's track that carry on from frame to frame and keep moving
+    one way, for long enough and far enough to be a sweep.
+
+    In:  frequency - one channel's track, Hz per frame.
+    Out: stretches - a list of (first frame, last frame, direction), direction 1 for upward
+                     and -1 for downward, in time order;
+         smoothed  - the track after its running median, Hz per frame;
+         slope     - how fast the tone is moving at each frame, octaves per second.
+    """
+    frames = len(frequency)
+    octaves = median_filter(np.log2(np.maximum(frequency, 1.0)), size=TRACK_MEDIAN_FRAMES, mode="nearest")
+    smoothed = 2.0**octaves
+
+    linked = np.zeros(frames, bool)
+    linked[1:] = np.abs(np.diff(octaves)) <= TRACK_LINK_OCTAVES
+    w = int(round(TRACK_SLOPE_HALF_S/TRACK_FRAME_S))
+    breaks = np.concatenate(([0], np.cumsum(~linked)))
+    slope = np.zeros(frames)
+    unbroken = np.zeros(frames, bool)
+    i = np.arange(w, frames - w)
+    if len(i):
+        slope[i] = (octaves[i + w] - octaves[i - w])/(2*w*TRACK_FRAME_S)
+        unbroken[i] = (breaks[i + w + 1] - breaks[i - w + 1]) == 0
+
+    stretches = []
+    gap = int(round(TRACK_GAP_S/TRACK_FRAME_S))
+    for direction in (1, -1):
+        moving = np.where(unbroken & (direction*slope >= TRACK_MOVING_OCTAVES_PER_S))[0]
+        if len(moving) == 0:
+            continue
+        cut = np.where(np.diff(moving) > gap)[0]
+        firsts = np.concatenate(([moving[0]], moving[cut + 1]))
+        lasts = np.concatenate((moving[cut], [moving[-1]]))
+        for first, last in zip(firsts, lasts):
+            if (last - first)*TRACK_FRAME_S >= SWEEP_MIN_S and abs(octaves[last] - octaves[first]) >= SWEEP_MIN_OCTAVES:
+                stretches.append((int(first), int(last), direction))
+
+    return sorted(stretches), smoothed, slope
+
+
+def _scan_outward(channel, Fs, time, frequency, direction, rate):
+    """
+    Step outward from `time`, where the tone is at `frequency` and moving at `rate` octaves
+    per second, for as long as the strongest thing in each frame is where the tone should be
+    by then. A tick or a thump that takes a few frames does not end it: it ends when the tone
+    has not been seen for SCAN_LOST_S. Once the tone has been missed, one frame back on the
+    track is not enough to say it has returned, because noise lands there by chance now and
+    then: it has to stay there for a whole frame's length.
+
+    In:  channel - one channel's samples. time - seconds. direction - 1 to step later, -1 earlier.
+    Out: first, last - the last frame the tone was seen in, in samples;
+         lost_at - the near edge of the first frame after it in which it was not seen,
+                   in samples, or None when the scan reached the file's edge still seeing it;
+         frequency - the tone's frequency in that last frame, Hz.
+    """
+    position = int(time*Fs)
+    seen = None
+    lost_at = None
+    lost = 0
+    run = 0
+    seen_frequency = frequency
+    seen_time = time
+    while True:
+        N = int(max(SCAN_FRAME_MIN_S, SCAN_CYCLES/seen_frequency)*Fs)
+        hop = max(1, N//SCAN_STEPS_PER_FRAME)
+        a, b = (position, position + N) if direction > 0 else (position - N, position)
+        if a < 0 or b > len(channel):
+            if seen:
+                return seen[0], seen[1], None, seen_frequency
+            return max(a, 0), min(b, len(channel)), None, seen_frequency
+        center = 0.5*(a + b)/Fs
+        expected = seen_frequency*2.0**(rate*(center - seen_time))
+        spectrum = np.abs(np.fft.rfft(channel[a:b]*np.hanning(N)))[None, :]
+        line, offset = _strongest_line(spectrum)
+        found = float((line[0] + offset[0])*Fs/N)
+        hit = abs(found - expected) <= SCAN_LINES_OFF*Fs/N + SCAN_DRIFT_ALLOWED*abs(expected - seen_frequency)
+        run = run + 1 if hit else 0
+        if hit and (lost == 0 or run >= SCAN_STEPS_PER_FRAME):
+            seen_frequency = found
+            seen_time = center
+            seen = (a, b)
+            lost = 0
+            lost_at = None
         else:
-            signal_search = signal
-        
-        # Bandpass filter around tone frequency (±50 Hz tolerance)
-        sos = butter(4, [tone_freq - 50, tone_freq + 50], btype='band', fs=Fs, output='sos')
-        filtered = sosfiltfilt(sos, signal_search)
-        
-        # Hilbert transform to get analytic signal and envelope
-        analytic_signal = hilbert(filtered)
-        envelope = np.abs(analytic_signal)
-        
-        # Fast envelope smoothing using uniform_filter1d
-        window_size = int(0.1 * Fs)
-        envelope_smooth = uniform_filter1d(envelope, size=window_size, mode='nearest')
-        
-        # Normalize envelope
-        envelope_norm = envelope_smooth / np.max(envelope_smooth)
-        
-        # Threshold detection
-        above_threshold = envelope_norm > threshold
-        
-        # Find transitions (rising and falling edges)
-        transitions = np.diff(above_threshold.astype(int))
-        starts = np.where(transitions == 1)[0]
-        ends = np.where(transitions == -1)[0]
-        
-        # Handle edge cases: signal starts or ends above threshold
-        if above_threshold[0]:
-            # Signal starts above threshold - prepend 0 to starts
-            starts = np.concatenate(([0], starts))
-        
-        #if above_threshold[-1]:
-        #    # Signal ends above threshold - append length to ends
-        #    ends = np.concatenate((ends, [len(above_threshold)]))
-        
-        # Find first sustained region above threshold
-        min_samples = int(min_duration * Fs)
-        
-        for start, end in zip(starts, ends):
-            duration = end - start
-            if duration >= min_samples:
-                logger.debug(f"Found burst: start={start}, end={end}, duration={duration/Fs:.2f}s")
-                
-                return start, end
-        
-        raise ValueError(f"No sustained pilot tone found in first {search_duration}s (min duration: {min_duration}s, threshold: {threshold})")
+            if lost == 0:
+                lost_at = a if direction > 0 else b
+            lost += hop
+            if seen is None:
+                seen = (a, b)
+            if lost >= max(int(SCAN_LOST_S*Fs), SCAN_LOST_FRAMES*N):
+                return seen[0], seen[1], lost_at, seen_frequency
+        position += direction*hop
 
 
-    def find_sweep_start(signal, Fs, search_duration=10.0, threshold=0.2):
-        """
-        Find the start of a frequency sweep (rising energy), not a sustained tone.
-        Used for test records where sweep starts several seconds after pilot tone ends.
-        
-        Parameters:
-        - signal: raw audio signal
-        - Fs: sample rate  
-        - search_duration: how long to search (seconds)
-        - threshold: energy rise threshold (default 0.2 = 20% of max)
-        
-        Returns:
-        - start_sample: where sweep energy begins to rise
-        """
-        search_samples = int(search_duration * Fs)
-        if len(signal) > search_samples:
-            signal_search = signal[:search_samples]
-        else:
-            signal_search = signal
-        
-        # Bandpass around 1kHz (sweep typically starts at 1kHz)
-        sos = butter(4, [900, 1100], btype='band', fs=Fs, output='sos')
-        filtered = sosfiltfilt(sos, signal_search)
-        
-        # Get envelope
-        envelope = np.abs(hilbert(filtered))
-        
-        # Smooth with larger window to see overall energy trend
-        window_size = int(0.2 * Fs)  # 200ms window
-        envelope_smooth = uniform_filter1d(envelope, size=window_size, mode='nearest')
-        
-        # Normalize
-        envelope_norm = envelope_smooth / np.max(envelope_smooth)
-        
-        # Find where energy rises above threshold
-        above_threshold = envelope_norm > threshold
-        
-        # Find first rising edge
-        transitions = np.diff(above_threshold.astype(int))
-        rises = np.where(transitions == 1)[0]
-        
-        if len(rises) > 0:
-            start_sample = rises[0]
-            logger.debug(f"Found sweep start at sample {start_sample} ({start_sample/Fs:.2f}s)")
-            
-            return start_sample
-        else:
-            raise ValueError(f"No sweep start found in first {search_duration}s")
-
-
-
-    def find_end_of_sweep(sweep_start_sample, sweep_end_min, sweep_end_max, signal, Fs, threshold=0.05):
-        """
-        Find end of frequency sweep using Hilbert envelope - optimized and automatic.
-        Works for sweeps ending anywhere from 10kHz to 75kHz without configuration.
-        
-        Parameters:
-        - sweep_start_sample: sample where sweep starts
-        - sweep_end_min: minimum expected sweep duration (seconds)
-        - sweep_end_max: maximum expected sweep duration (seconds)
-        - signal: raw audio signal (not pre-filtered)
-        - Fs: sample rate
-        - threshold: relative amplitude threshold for end detection (default 0.05 = 5%)
-        
-        Returns:
-        - end_sample: sample index where sweep ends
-        """
-        # Define search window
-        sample_offset_start = sweep_start_sample + int(Fs * sweep_end_min)
-        sample_offset_end = sweep_start_sample + int(Fs * sweep_end_max)
-        signal_window = signal[sample_offset_start:sample_offset_end]
-        
-        logger.debug(f"End search window: {len(signal_window)} samples ({len(signal_window)/Fs:.2f}s)")
-        
-        # Use a moderate highpass (5kHz) to catch energy from sweeps ending anywhere 10kHz-75kHz
-        # This is well below even the lowest sweep end, so it will catch the drop
-        highpass_freq = min(5000, Fs * 0.4)  # 5kHz or 40% of Nyquist, whichever is lower
-        sos = butter(4, highpass_freq, btype='high', fs=Fs, output='sos')
-        filtered = sosfiltfilt(sos, signal_window)
-        
-        # Hilbert envelope - much cleaner than rectification
-        envelope = np.abs(hilbert(filtered))
-        
-        # Fast smoothing with smaller window for better time resolution
-        window_size = int(0.01 * Fs)  # 10ms window
-        envelope_smooth = uniform_filter1d(envelope, size=window_size, mode='nearest', origin=-window_size//2)
-        
-        # Normalize
-        envelope_norm = envelope_smooth / np.max(envelope_smooth)
-        
-        # Find where envelope drops below threshold
-        below_threshold = envelope_norm < threshold
-        
-        # Find first sustained drop (to avoid false triggers on transients)
-        min_samples = int(0.05 * Fs)  # Must stay below for 50ms
-        
-        # Fast vectorized method using diff to find transitions
-        if len(below_threshold) >= min_samples:
-            # Find transitions in/out of low region
-            padded = np.concatenate(([False], below_threshold, [False]))
-            diff = np.diff(padded.astype(int))
-            starts = np.where(diff == 1)[0]  # Start of low regions
-            ends = np.where(diff == -1)[0]   # End of low regions
-            
-            # Find first region that's >= min_samples long
-            if len(starts) > 0 and len(ends) > 0:
-                durations = ends - starts
-                long_enough = np.where(durations >= min_samples)[0]
-                
-                if len(long_enough) > 0:
-                    end_sample = sample_offset_start + starts[long_enough[0]]
-                else:
-                    # No sustained region, use first drop
-                    end_sample = sample_offset_start + starts[0]
-            else:
-                # No low regions at all
-                end_sample = sample_offset_end
-        else:
-            # Window too small, use midpoint
-            end_sample = (sample_offset_start + sample_offset_end) // 2
-        
-        logger.debug(f"End Sample (Global Index): {end_sample}")
-        
-        return end_sample
-
-    # Test record parameters
-    record_params = {
-        'TRS1007': {'sweep_offset': 78, 'sweep_end_min': 48, 'sweep_end_max': 52, 'sweep_start_detect': 0},
-        'TRS1005': {'sweep_offset': 32, 'sweep_end_min': 26, 'sweep_end_max': 34, 'sweep_start_detect': 1},
-        'STR100': {'sweep_offset': 74, 'sweep_end_min': 64, 'sweep_end_max': 66, 'sweep_start_detect': 0},
-        'STR120': {'sweep_offset': 56, 'sweep_end_min': 45, 'sweep_end_max': 50, 'sweep_start_detect': 0},
-        'STR130': {'sweep_offset': 80, 'sweep_end_min': 63, 'sweep_end_max': 67, 'sweep_start_detect': 0},
-        'STR170': {'sweep_offset': 72, 'sweep_end_min': 63, 'sweep_end_max': 67, 'sweep_start_detect': 0},
-        'QR2009': {'sweep_offset': 78, 'sweep_end_min': 48, 'sweep_end_max': 52, 'sweep_start_detect': 0},
-        'QR2010': {'sweep_offset': 22, 'sweep_end_min': 15, 'sweep_end_max': 18, 'sweep_start_detect': 0},
-        'XG7001': {'sweep_offset': 78, 'sweep_end_min': 48, 'sweep_end_max': 52, 'sweep_start_detect': 0},
-        'XG7002': {'sweep_offset': 63, 'sweep_end_min': 26, 'sweep_end_max': 30, 'sweep_start_detect': 1},
-        'XG7005': {'sweep_offset': 76, 'sweep_end_min': 48, 'sweep_end_max': 52, 'sweep_start_detect': 0},
-	    'DIN45543': {'sweep_offset': 78, 'sweep_end_min': 48, 'sweep_end_max': 52, 'sweep_start_detect': 0},
-	    'ИЗМ33С0327': {'sweep_offset': 58, 'sweep_end_min': 48, 'sweep_end_max': 52, 'sweep_start_detect': 0},
-        'SFC-TR100': {'sweep_offset': 80, 'sweep_end_min': 43, 'sweep_end_max': 47, 'sweep_start_detect': 0},
-    }
-
-    if test_record.upper() not in record_params:
-        raise ValueError("Invalid test record.")
-
-    params = record_params[test_record.upper()]
-
-    left = signal[:, 0]
-    right = signal[:, 1]
-
-    logger.info(f"Test Record: {test_record}")
-
-    # Find end of left pilot tone / start of sweep using Hilbert method
-    # Note: find_burst_bounds_hilbert does its own filtering
-    _, start_left_sweep = find_burst_bounds(left, Fs, tone_freq=1000, threshold=0.3)
-
-    if params['sweep_start_detect'] == 1:
-        # For test records where sweep starts several seconds after pilot ends
-        # Look for energy rise at 1kHz (sweep start), not another sustained tone
-        sample_offset = start_left_sweep + Fs  # Start searching 1s after pilot ends
-        start_left_sweep = sample_offset + find_sweep_start(left[sample_offset:], Fs, search_duration=10.0, threshold=0.2)
+def _band_level(samples, Fs, low, high, smooth_s):
+    """The level over time in one band of frequencies: its envelope, smoothed over smooth_s seconds."""
+    low = max(low, 8.0)
+    high = min(high, 0.45*Fs)
+    if high > low*1.2:
+        sos = butter(2, [low, high], btype="band", fs=Fs, output="sos")
     else:
-        # Short gap records - skip 35ms of silence
-        start_left_sweep = start_left_sweep + int(0.035 * Fs)
+        sos = butter(2, low, btype="high", fs=Fs, output="sos")
+    return uniform_filter1d(np.abs(hilbert(sosfiltfilt(sos, samples))), size=max(3, int(smooth_s*Fs)), mode="nearest")
 
-    logger.info(f"Start of Left Sweep: {start_left_sweep}")
 
-    # Find end of right pilot tone / start of sweep
-    sample_offset = start_left_sweep + int(Fs * params['sweep_offset'])
-    _, start_right_sweep = sample_offset + find_burst_bounds(right[sample_offset:], Fs, tone_freq=1000, threshold=0.3)
+def _median_level(level, first, last, origin, end):
+    """The median of a level between two samples of the file; `level` starts at sample `origin` and stops at `end`."""
+    if last - origin > 0 and first < end:
+        return np.median(level[max(0, first - origin):max(1, last - origin)])
+    return 0.0
 
-    if params['sweep_start_detect'] == 1:
-        # Same for right channel
-        sample_offset = start_right_sweep + Fs
-        start_right_sweep = sample_offset + find_sweep_start(right[sample_offset:], Fs, search_duration=10.0, threshold=0.2)
+
+def _place_edge(channel, Fs, first, last, lost_at, frequency, start):
+    """
+    Place a sweep's start (start=True) or its end inside the last frame the tone was seen in.
+
+    The edge is where the level in the tone's own band crosses halfway, in dB, between the
+    tone and the noise beside it. Halfway scales with the recording's own noise floor. If
+    the level never changes by EDGE_STEP_DB (a sweep that fades into noise), the edge is
+    where the tone stopped being the strongest thing.
+
+    In:  first, last, lost_at, frequency - as _scan_outward gives them.
+    Out: the edge, in seconds from the start of the file.
+    """
+    if lost_at is None:                                   # the sweep runs to the file's edge
+        return 0.0 if start else len(channel)/Fs
+
+    reach = int(EDGE_REACH_S*Fs)
+    A = max(0, first - reach)
+    B = min(len(channel), last + reach)
+    samples = channel[A:B].astype(float)
+    smooth_s = max(EDGE_SMOOTH_MIN_S, 1.0/frequency)
+    level = _band_level(samples, Fs, frequency/EDGE_BAND, EDGE_BAND*frequency, smooth_s)
+    q = int(EDGE_APART_S*Fs)
+    if start:
+        inside = _median_level(level, last + q, last + 3*q, A, B)
+        outside = _median_level(level, first - 3*q, first - q, A, B)
     else:
-        # Short gap records - skip 35ms of silence
-        start_right_sweep = start_right_sweep + int(0.035 * Fs)
+        inside = _median_level(level, first - 3*q, first - q, A, B)
+        outside = _median_level(level, last + q, last + 3*q, A, B)
+    if outside <= 0 or inside < outside*10**(EDGE_STEP_DB/20):
+        return lost_at/Fs                                 # no clear step: a fade
 
-    logger.info(f"Start of Right Sweep: {start_right_sweep}")
+    quiet = level < np.sqrt(inside*outside)
+    k = max(3, int(0.002*Fs))
+    # The level is smoothed over smooth_s seconds, so a sudden step becomes a ramp that long,
+    # and "halfway in dB" is crossed early on the way up and late on the way down. Take that
+    # known offset out.
+    ratio = outside/inside
+    crossing = (np.sqrt(ratio) - ratio)/(1.0 - ratio)
+    offset = (0.5 - crossing)*smooth_s
 
-    # Find end of left sweep using Hilbert method
-    # Automatically detects end for sweeps ending 10kHz-75kHz
-    end_left_sweep = find_end_of_sweep(
-        start_left_sweep, 
-        params['sweep_end_min'], 
-        params['sweep_end_max'], 
-        left,
-        Fs
-    )
-    logger.info(f"End of Left Sweep: {end_left_sweep}")
+    if start:
+        where = np.where(quiet[:last + q - A])[0]
+        edge = (A + (where[-1] + 1 if len(where) else 0))/Fs + offset
+        # And nothing else loud has only just stopped (a pilot tone). Above EDGE_PILOT_ABOVE
+        # times the tone: if the level there fell by EDGE_STEP_DB or more across this frame,
+        # the start is after its halfway point too.
+        if EDGE_PILOT_ABOVE*frequency < 0.4*Fs:
+            above = _band_level(samples, Fs, EDGE_PILOT_ABOVE*frequency, 0.45*Fs, 0.002)
+            before = _median_level(above, first - 3*q, first - q, A, B)
+            after = _median_level(above, last + q, last + 3*q, A, B)
+            if after > 0 and before >= after*10**(EDGE_STEP_DB/20):
+                loud = np.where(above[:last + q - A] >= np.sqrt(before*after))[0]
+                if len(loud):
+                    edge = max(edge, (A + loud[-1] + 1)/Fs)
+        return edge
 
-    # Find end of right sweep
-    end_right_sweep = find_end_of_sweep(
-        start_right_sweep, 
-        params['sweep_end_min'], 
-        params['sweep_end_max'], 
-        right,
-        Fs
-    )
-    logger.info(f"End of Right Sweep: {end_right_sweep}")
-
-    logger.info(f"Left Sweep Duration: {(end_left_sweep-start_left_sweep)/Fs:.4f}")
-    logger.info(f"Right Sweep Duration: {(end_right_sweep-start_right_sweep)/Fs:.4f}")
-
-    left_slice = np.column_stack((left[start_left_sweep:end_left_sweep], right[start_left_sweep:end_left_sweep]))
-    right_slice = np.column_stack((right[start_right_sweep:end_right_sweep], left[start_right_sweep:end_right_sweep]))
-
-    logger.info(f"Sweep extraction completed.")
-
-    return left_slice, right_slice
-
-
-def ordersignal(signal, Fs):
-    F = int(Fs/100)
-    win = ft_window(F)
-
-    if len(signal.shape) == 1: # if mono signal
-        signal = np.expand_dims(signal, axis=1)
-
-    y = abs(np.fft.rfft(signal[0:F,0]*win))
-    minf = np.argmax(y)
-    y = abs(np.fft.rfft(signal[-F:,0]*win))
-    maxf = np.argmax(y)
-                      
-    if maxf < minf:
-        maxf,minf = minf,maxf
-        signal = np.flipud(signal)
- 
-    return signal, minf, maxf
+    begin = max(0, first - q//2 - A)
+    stays_quiet = uniform_filter1d(quiet[begin:].astype(float), size=k, origin=-(k//2), mode="nearest") > 0.999
+    where = np.where(stays_quiet)[0]
+    return (A + begin + where[0])/Fs - offset if len(where) else lost_at/Fs
 
 
-def _sweep(block, channel):
+def find_sweeps(audio, Fs):
     """
-    A sweep, from a block of samples by channels: the first column carries the sweep and
-    the second, if there is one, is the other channel.
+    Find the sweeps in a file's audio. No record is named and nothing is assumed about the layout.
+
+    In:  audio - the whole file as resample_and_equalize leaves it: samples, or samples by
+         channels. Fs - its rate.
+    Out: a list, one item per sweep, channel by channel and in time order within a channel:
+         {"channel": which of the file's channels carries it (0 or 1),
+          "start", "end": its first sample, and the sample after its last,
+          "first_frequency", "last_frequency": the tone's frequency at its start and end, Hz}
+         A sweep heard faintly in the other channel is that channel's crosstalk and is not
+         in the list.
     """
-    if block.ndim == 1:
-        block = np.expand_dims(block, axis=1)
-    return {"signal": block[:, 0],
-            "crosstalk": block[:, 1] if block.shape[1] > 1 else None,
-            "channel": channel}
+    if audio.ndim == 1:
+        audio = audio[:, None]
+    frequency, margin = _track(audio, Fs)
+
+    sweeps = []
+    for c in range(audio.shape[1]):
+        stretches, smoothed, slope = _stretches(frequency[c])
+        channel = audio[:, c]
+        for first, last, direction in stretches:
+            if float(np.median(margin[c, first:last + 1])) < CROSSTALK_MARGIN_DB:
+                continue    # the other channel's sweep, heard here
+
+            inside = first + SCAN_INSIDE_FRAMES
+            a, b, lost_at, first_frequency = _scan_outward(channel, Fs, (inside + 0.5)*TRACK_FRAME_S, smoothed[inside], -1, slope[inside])
+            start = _place_edge(channel, Fs, a, b, lost_at, first_frequency, True)
+            # A sweep that reaches the file's edge takes the file's own first or last sample.
+            start_sample = 0 if lost_at is None else int(start*Fs)
+
+            inside = last - SCAN_INSIDE_FRAMES
+            a, b, lost_at, last_frequency = _scan_outward(channel, Fs, (inside + 0.5)*TRACK_FRAME_S, smoothed[inside], +1, slope[inside])
+            end = _place_edge(channel, Fs, a, b, lost_at, last_frequency, False)
+            end_sample = len(channel) if lost_at is None else int(end*Fs)
+
+            sweeps.append({"channel": c, "start": start_sample, "end": end_sample,
+                           "first_frequency": float(first_frequency), "last_frequency": float(last_frequency)})
+    return sweeps
 
 
-def extract_sweeps(audio, Fs, file_settings=None):
+def extract_sweeps(audio, Fs):
     """
-    Turn a file's audio into its sweeps.
+    Turn a file's audio into its sweeps. Every file comes this way.
 
-    A "recording" gives two sweeps, left then right, found by find_sweeps.
-    A "sweep" file gives one: the file as it is.
-    The first sweep is turned round if it runs downward.
+    A sweep clearly stronger in one channel has that channel as its signal and the other as
+    its crosstalk. Left and right are named, by which channel carries the sweep, only when
+    the file holds more than one sweep: nothing in a file with a single sweep says which it is.
+    A file's left and right are a pair. Sweeps are numbered in time order.
 
-    In:  audio, Fs - as resample_and_equalize returns them. file_settings - see FILE_DEFAULTS.
-    Out: a list of sweeps (see the top of this file). channel is None for a "sweep" file.
+    In:  audio, Fs - as resample_and_equalize returns them.
+    Out: a list of sweeps (see the top of this file), in time order, except that a file's
+         one left is put before its one right.
     """
-    file_settings = _settings(file_settings, FILE_DEFAULTS)
+    found = sorted(find_sweeps(audio, Fs), key=lambda sweep: (sweep["start"], sweep["channel"]))
+    if len(found) == 0:
+        raise ValueError("No sweep was found in this file.")
 
-    if file_settings["kind"] == "recording":
-        logger.info(f"Extracting sweeps from audio file...")
-        first, second = find_sweeps(audio, Fs, file_settings["test_record"])
-    else:
-        first, second = audio, None
+    if audio.ndim == 1:
+        audio = audio[:, None]
+    two_channels = audio.shape[1] == 2
+    named = two_channels and len(found) > 1
 
-    first, minf, maxf = ordersignal(first, Fs)
+    sweeps = []
+    for number, sweep in enumerate(found, start=1):
+        a, b, c = sweep["start"], sweep["end"], sweep["channel"]
+        sweeps.append({
+            # Copies, so that the whole file's audio can be let go of.
+            "signal": audio[a:b, c].copy(),
+            "crosstalk": audio[a:b, 1 - c].copy() if two_channels else None,
+            "channel": ("L", "R")[c] if named else None,
+            "number": number,
+            "start_time": a/Fs,
+            "end_time": b/Fs,
+            "first_frequency": sweep["first_frequency"],
+            "last_frequency": sweep["last_frequency"],
+        })
 
-    logger.info(f"Raw sweep from {minf * 100:.0f}Hz to {maxf * 100:.0f}Hz")
-
-    if second is None:
-        return [_sweep(first, None)]
-    return [_sweep(first, "L"), _sweep(second, "R")]
+    if [sweep["channel"] for sweep in sweeps] == ["R", "L"]:
+        sweeps.reverse()
+    return sweeps
 
 
 # ---------------------------------------------------------------------------
@@ -816,7 +839,7 @@ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
         "channel": sweep["channel"],
         "sample_rate": sample_rate if sample_rate is not None else Fs,
         "test_record": file_settings["test_record"],
-        "extracted": file_settings["kind"] == "recording",
+        **{key: sweep.get(key) for key in ("number", "start_time", "end_time", "first_frequency", "last_frequency")},
         **{name: {"f": np.asarray(f).tolist(), "db": np.asarray(a, dtype=float).tolist()}
            for name, (f, a) in curves.items()},
     }
@@ -845,8 +868,8 @@ def analysis_steps(source, file_settings=None):
     they are read, and of the whole file's audio once the sweeps are out of it.
 
     In:  source - bytes, path or open file. file_settings - see FILE_DEFAULTS.
-    Out: step names, then (as the generator's return value) a list of measurements:
-         two (left, then right) for a "recording", one for a "sweep".
+    Out: step names, then (as the generator's return value) a list of measurements, one
+         for each sweep found in the file.
     """
     file_settings = _settings(file_settings, FILE_DEFAULTS)
 
@@ -858,9 +881,8 @@ def analysis_steps(source, file_settings=None):
         yield "Resampling to 96 kHz"
     audio, Fs = resample_and_equalize(audio, sample_rate, file_settings)
 
-    if file_settings["kind"] == "recording":
-        yield "Finding sweeps"
-    sweeps = extract_sweeps(audio, Fs, file_settings)
+    yield "Finding sweeps"
+    sweeps = extract_sweeps(audio, Fs)
     del audio
 
     measurements = []
@@ -875,7 +897,7 @@ def analyze_file(source, file_settings=None):
     Read a file, find its sweeps, and analyze each: analysis_steps, run straight through.
 
     In:  source - bytes, path or open file. file_settings - see FILE_DEFAULTS.
-    Out: a list of measurements: two (left, then right) for a "recording", one for a "sweep".
+    Out: a list of measurements, one for each sweep found in the file.
     """
     steps = analysis_steps(source, file_settings)
     while True:
@@ -902,7 +924,7 @@ def _plot_settings(settings, measurements):
     if settings["end_f"] == "record":
         record = record_of(measurements[0]["test_record"]) if len(measurements) > 0 else None
         if record is None:
-            raise ValueError("Invalid test record.")
+            raise ValueError("The record's end frequency was asked for, and the record is not known.")
         settings = {**settings, "end_f": record["end_f"]}
     return settings
 
@@ -1910,6 +1932,8 @@ def standard_plot(results, settings=None, now=None, stamp=None):
           "csv": one CSV text per measurement,
           "plus_minus": one [plus, minus] pair per measurement}
     """
+    if len(results) > 2:
+        raise ValueError(f"These files hold {len(results)} sweeps. A standard plot takes one or two.")
     settings = _plot_settings(settings, results)
     finished = trim_smooth_normalize(results, settings)
     fig = draw_standard(finished, settings, now=now, stamp=stamp)

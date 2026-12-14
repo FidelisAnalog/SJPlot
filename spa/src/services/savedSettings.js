@@ -26,7 +26,6 @@ export const TAB_DEFAULTS = {
     equipInfo: '',
     testRecord: '', // none saved yet: the first record the engine lists
     plotStyle: 4,
-    extractSweeps: false,
     normalize: '1000',
     startF: '',
     endF: '',
@@ -82,13 +81,12 @@ export function saveAuthor(author) {
 }
 
 /**
- * The Explorer's inputs kept between visits: what each file is, the test record, the recording
- * type and the equipment line. Its title is not kept, and the author is the shared one above.
+ * The Explorer's inputs kept between visits: the test record, the recording type and the
+ * equipment line. Its title is not kept, and the author is the shared one above.
  */
 const EXPLORER_KEY = 'sjplot_explorer';
 
 export const DEFAULT_EXPLORER_SETTINGS = {
-  kind: 'recording',
   testRecord: '', // none saved yet: the first record the engine lists
   recordingType: 'withRIAA',
   equipInfo: '',

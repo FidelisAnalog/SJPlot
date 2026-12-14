@@ -93,13 +93,12 @@ function FileRow({ file, referenceMode, referenceKey, onRename, onRemove, onSet,
  */
 export default function Explorer({ status, active, settings, onSettings, records }) {
   const [files, setFiles] = useState([]);
-  // What each file is, the test record, the recording type and the equipment line come back as
+  // The test record, the recording type and the equipment line come back as
   // they were left on the last visit. The title does not. The author is not the Explorer's own:
   // it is the one copy shared with Standard and Advanced, and is saved with their settings.
   const [source, setSource] = useState(() => {
     const saved = loadExplorerSettings();
     return {
-      kind: saved.kind === 'sweep' ? 'sweep' : 'recording',
       testRecord: knownRecord(saved.testRecord, records),
       recordingType: RECORDING_TYPES.some((type) => type.value === saved.recordingType) ? saved.recordingType : 'withRIAA',
     };
@@ -137,7 +136,7 @@ export default function Explorer({ status, active, settings, onSettings, records
       id: nextId.current++, file, name: file.name, label: baseName(file.name), renamed: false, status: 'queued', sets: [],
       // The record and recording type are the ones chosen when the file was added.
       // The engine takes the RIAA settings from its records table.
-      settings: { kind: source.kind, test_record: source.testRecord, recording_type: engineRecordingType(source.recordingType) },
+      settings: { test_record: source.testRecord, recording_type: engineRecordingType(source.recordingType) },
     }));
     setFiles((prev) => [...prev, ...items.map(({ file, ...rest }) => rest)]);
 
@@ -278,11 +277,7 @@ export default function Explorer({ status, active, settings, onSettings, records
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
       <Paper sx={{ p: 2 }}>
         <Typography variant="subtitle2" color="primary.light" sx={{ mb: 1.5 }}>Files to add</Typography>
-        <Box sx={{ ...GRID, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' } }}>
-          <TextField {...field} select label="Each file is" value={source.kind} onChange={setSourceField('kind')}>
-            <MenuItem value="recording">A full recording (find the sweeps)</MenuItem>
-            <MenuItem value="sweep">One sweep, already cut</MenuItem>
-          </TextField>
+        <Box sx={GRID}>
           <TextField {...field} select label="Test Record" value={source.testRecord} onChange={setSourceField('testRecord')}>
             {records.map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
           </TextField>
