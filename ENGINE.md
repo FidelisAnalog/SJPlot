@@ -159,6 +159,25 @@ that frequency (the 2nd and 3rd harmonic).
 A window in which something else is louder than the sweep is filed at that other thing's
 frequency and is lost to the curve. Nothing tries to recover it.
 
+### The harmonics at a band's first points
+
+The analysis window smears a tone over four lines to each side of it (measured: 4 dB down
+at two lines, 14 dB at three, 36 dB at four, nothing at five). A harmonic is looked for on
+four lines starting two below its place. When the tone sits on line 4, 5 or 6 of a band,
+the search for the 2nd harmonic reaches into the tone's own smear, and the search for the
+3rd into the 2nd harmonic's. Those are each low band's first points: 20, 25 and 30 Hz; 50
+and 60 Hz; 100 and 120 Hz. A sweep with no distortion at all used to read a 2nd harmonic
+14 dB below the tone at 25, 50 and 100 Hz.
+
+So a window's harmonic readings are used only when its tone is on line 7 or higher
+(`HARMONIC_CLEAR_LINE`). The points this leaves empty are read from the band below
+(`harmonics_for_band_above`), whose windows are longer, so the same tone sits on line 10
+or 12 there: 50 and 60 Hz from the 200 ms windows, 100 and 120 Hz from the 100 ms windows.
+That band is walked a little further up the sweep to reach them. 20, 25 and 30 Hz have no
+longer window, so the harmonic curves have no point there and start at 35 Hz. Made-up
+sweeps with a 2nd harmonic 30 dB down and a 3rd 45 dB down read 30 and 45 dB down at
+every frequency. The response and the crosstalk are not touched by any of this.
+
 ### How it was judged
 
 The test: take one sweep, cut it out of the recording two ways that start about 50 ms

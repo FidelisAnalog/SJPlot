@@ -724,6 +724,7 @@ BANDS = (
 #   measure_windows       every window of that part, measured; nothing left out, nothing averaged
 #   drop_outlier_windows  the windows that are not the sweep are taken out
 #   average_by_frequency  the windows that landed on each frequency are averaged
+# The harmonics at a band's first points are read from the band below (HARMONIC_CLEAR_LINE).
 
 # The window is tapered: its middle quarter carries 79% of its weight. Placed back-to-back,
 # windows would look hard at a quarter of the audio and barely at the rest, and a point's
@@ -743,6 +744,13 @@ ORDER_STEPS = 2                 # a window may lie this many frequency steps out
 LEVEL_LENGTHS = 5               # a window's level is compared with the windows within this many window lengths either side
 LEVEL_FLOOR_DB = 0.5            # it is off level when it is further from their median than this,
 LEVEL_TIMES = 4                 # and further than this many times their own scatter
+
+# The window smears a tone over four lines to each side of it. A harmonic is looked for from
+# two lines below its place, so with the tone on a low line the search for the 2nd harmonic
+# reaches into the tone's own smear, and the search for the 3rd into the 2nd harmonic's.
+# From this line up both stay five lines or more clear. A window's harmonic readings are
+# used only when its tone is on this line or higher.
+HARMONIC_CLEAR_LINE = 7
 
 def ft_window(n):
     a0, a1, a2, a3, a4 = 0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368
@@ -972,6 +980,32 @@ def average_by_frequency(rows, band):
     return curves
 
 
+def unclear_frequencies(band):
+    """
+    The band's frequencies at which its own windows cannot read a harmonic: the tone sits
+    below HARMONIC_CLEAR_LINE there. They are the band's first points.
+    """
+    return [f for f in range(band["first"], band["last"] + 1, band["step"]) if f//band["step"] < HARMONIC_CLEAR_LINE]
+
+
+def harmonics_for_band_above(rows, band, frequencies):
+    """
+    The harmonic levels at some of the next band's frequencies, read from this band's
+    windows. They are longer, so the same tone sits on a higher line and the harmonics stand
+    clear. Only windows whose strongest line is exactly the frequency are used.
+
+    In:  rows - this band's, with the outlier windows gone. frequencies - from unclear_frequencies.
+    Out: a dict, "h2" and "h3" -> {frequency: level in dB, this band's offset taken off}
+    """
+    levels = {"h2": {}, "h3": {}}
+    for name in levels:
+        for f in frequencies:
+            use = (rows["line"]*band["step"] == f) & ~np.isnan(rows[name])
+            if use.any():
+                levels[name][f] = 20*np.log10(np.mean(rows[name][use])) - band["offset"]
+    return levels
+
+
 def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
     """
     Analyze one sweep into its four curves.
@@ -986,15 +1020,29 @@ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
     file_settings = _settings(file_settings, FILE_DEFAULTS)
 
     curves = {name: ([], []) for name in CURVE_NAMES}
-    for band in BANDS:
-        stretch = band_stretch(sweep, band, Fs)
+    from_below = {"h2": {}, "h3": {}}       # harmonic levels for this band's first points, read in the band below
+    for number, band in enumerate(BANDS):
+        # This band also reads the harmonics for the first points of the band above, so it
+        # is walked far enough to hold them.
+        for_above = unclear_frequencies(BANDS[number + 1]) if number + 1 < len(BANDS) else []
+        stretch = band_stretch(sweep, {**band, "last": max([band["last"]] + for_above)}, Fs)
         if stretch is None:
+            from_below = {"h2": {}, "h3": {}}
             continue
         rows = measure_windows(sweep, Fs, band["step"], *stretch)
         rows = drop_outlier_windows(rows, band, sweep)
-        for name, (f, a) in average_by_frequency(rows, band).items():
+        averaged = average_by_frequency(rows, band)
+        for name, (f, a) in averaged.items():
+            if name in from_below:
+                # Harmonics: this band's own readings from HARMONIC_CLEAR_LINE up; below it,
+                # the band below's reading where the response has a point and there is one.
+                clear = [(x, y) for x, y in zip(f, a) if x//band["step"] >= HARMONIC_CLEAR_LINE]
+                lent = [(x, from_below[name][x]) for x in averaged["response"][0]
+                        if x//band["step"] < HARMONIC_CLEAR_LINE and x in from_below[name]]
+                f, a = [x for x, _ in lent + clear], [y for _, y in lent + clear]
             curves[name][0].extend(f)
             curves[name][1].extend(a)
+        from_below = harmonics_for_band_above(rows, band, for_above)
 
     record = record_of(file_settings["test_record"])
     if record and record.get("curve_correction"):
