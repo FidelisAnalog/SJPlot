@@ -315,7 +315,7 @@ This section describes the drawing as it is in the engine now (`SJPlot.py`, the 
 | `plot_style` | On the page | What it is |
 |---|---|---|
 | `"dual_axis_zoom"` (the default) | Dual Y-Axis + Zoom | The response alone in an upper plot, above a dual-axis plot |
-| `"single"` | Single Plot | One plot: response, crosstalk and harmonics on one dB axis |
+| `"single"` | Single Y-Axis | One plot: response, crosstalk and harmonics on one dB axis |
 | `"dual_axis"` | Dual Y-Axis | One plot: response and crosstalk on the left dB axis, harmonics on a second dB axis at the right |
 
 Any other value stops with "Unknown plot style". The first measurement is drawn in blues,

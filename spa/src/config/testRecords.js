@@ -19,7 +19,7 @@ export const knownRecord = (value, records) => (records.some((record) => record.
 /** The standard plot's styles, most used first. value: the engine's name for the style. */
 export const PLOT_STYLES = [
   { value: 'dual_axis_zoom', label: 'Dual Y-Axis + Zoom' },
-  { value: 'single', label: 'Single Plot' },
+  { value: 'single', label: 'Single Y-Axis' },
   { value: 'dual_axis', label: 'Dual Y-Axis' },
 ];
 
