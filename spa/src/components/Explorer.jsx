@@ -3,13 +3,13 @@ import {
   Box, Button, Checkbox, FormControlLabel, IconButton, InputBase, MenuItem, Paper, TextField,
   ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material';
-import { Close, CloudUpload, Download } from '@mui/icons-material';
+import { Close, CloudUpload, Download, Link as LinkIcon, LinkOff } from '@mui/icons-material';
 import ComparisonPlot from './ComparisonPlot.jsx';
 import ErrorDisplay from './ErrorDisplay.jsx';
 import { GRID } from './StandardForm.jsx';
 import { fileNameBase } from './PlotView.jsx';
 import {
-  DEFAULT_EQUIP_INFO, RECORDING_TYPES, engineRecordingType, knownRecord,
+  DEFAULT_EQUIP_INFO, RECORDING_TYPES, RIAA_MODES, engineRecordingType, knownRecord,
 } from '../config/testRecords.js';
 import {
   CURVES, SMOOTHING_CHOICES, baseName, colorOf, comparisonCsv, namesByWhatDiffers, shownCurves, shownSets,
@@ -22,6 +22,12 @@ import { loadExplorerSettings, saveExplorerSettings } from '../services/savedSet
 const CHANNEL_NAMES = { L: 'Left', R: 'Right' };
 const STATUS_TEXT = { queued: 'queued…', reading: 'reading…', analyzing: 'analyzing…' };
 const SHRINK = { inputLabel: { shrink: true } };
+/**
+ * The Explorer's recording types: the two the records table knows, and "Custom", where the
+ * RIAA mode and inverse are chosen by hand, as in Advanced. The record's own filter still applies.
+ */
+const CUSTOM = 'custom';
+const EXPLORER_RECORDING_TYPES = [...RECORDING_TYPES, { value: CUSTOM, label: 'Custom' }];
 
 function statusLine(file) {
   if (file.status === 'error') return file.error;
@@ -30,8 +36,59 @@ function statusLine(file) {
   return `${file.name} · ${rate} · ${file.sets.length === 2 ? 'left and right sweeps found' : 'one sweep'}`;
 }
 
-/** A row per file: a name that can be edited, a status line, a remove button, and its curve sets under it. */
-function FileRow({ file, referenceMode, referenceKey, onRename, onRemove, onSet, onReference }) {
+/** The "All files" row's selection as the Explorer starts: both channels, the response only. */
+const MASTER_START = { L: true, R: true, show: { response: true, crosstalk: false, h2: false, h3: false } };
+
+/**
+ * Curve sets given the "All files" row's selection. A sweep with no channel (a mono file's)
+ * has no left or right, so the row's Left and Right leave it shown or hidden as it was.
+ */
+const followMaster = (sets, master) => sets.map((set) => ({
+  ...set, visible: set.channel ? master[set.channel] : set.visible, show: { ...master.show },
+}));
+
+/**
+ * The "All files" row: the same choices as a file's row, made once for every linked file.
+ * Its own link sets all the files at once, linked or on their own, and is what new files start as.
+ * Left and Right are shown only when some file has left and right sweeps (channels); when every
+ * file is a single sweep they would do nothing.
+ */
+function MasterRow({ master, channels, linkFiles, onMaster, onLinkFiles }) {
+  return (
+    <Paper variant="outlined" sx={{ p: 1.5 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+        <Typography sx={{ fontWeight: 600, minWidth: 84 }}>All files</Typography>
+        {channels && ['L', 'R'].map((channel) => (
+          <FormControlLabel
+            key={channel} sx={{ m: 0 }}
+            control={<Checkbox size="small" checked={master[channel]} onChange={(e) => onMaster({ ...master, [channel]: e.target.checked })} sx={{ p: 0.5 }} />}
+            label={<Typography variant="body2">{CHANNEL_NAMES[channel]}</Typography>}
+          />
+        ))}
+        <ToggleButtonGroup
+          size="small" value={CURVES.filter((curve) => master.show[curve.name]).map((curve) => curve.name)}
+          onChange={(e, names) => onMaster({ ...master, show: Object.fromEntries(CURVES.map((curve) => [curve.name, names.includes(curve.name)])) })}
+        >
+          {CURVES.map((curve) => (
+            <ToggleButton key={curve.name} value={curve.name} sx={{ textTransform: 'none', py: 0.25 }}>{curve.label}</ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+        <Box sx={{ flex: 1 }} />
+        <Tooltip title={linkFiles ? 'Every file follows this row. Click to set them all on their own.' : 'Every file is on its own. Click to link them all to this row.'}>
+          <IconButton size="small" aria-label={linkFiles ? 'Unlink all files' : 'Link all files'} color={linkFiles ? 'primary' : 'default'} onClick={() => onLinkFiles(!linkFiles)}>
+            {linkFiles ? <LinkIcon fontSize="small" /> : <LinkOff fontSize="small" />}
+          </IconButton>
+        </Tooltip>
+      </Box>
+    </Paper>
+  );
+}
+
+/**
+ * A row per file: a name that can be edited, a status line, its link to the "All files" row,
+ * a remove button, and its curve sets under it.
+ */
+function FileRow({ file, referenceMode, referenceKey, onRename, onRemove, onSet, onReference, onLink }) {
   const failed = file.status === 'error';
   return (
     <Paper variant="outlined" sx={{ p: 1.5, borderColor: failed ? 'error.main' : 'divider' }}>
@@ -46,6 +103,13 @@ function FileRow({ file, referenceMode, referenceKey, onRename, onRemove, onSet,
             {statusLine(file)}
           </Typography>
         </Box>
+        {!failed && (
+          <Tooltip title={file.linked ? 'Follows the All files row. Click to set this file on its own.' : 'On its own. Click to follow the All files row.'}>
+            <IconButton size="small" aria-label={file.linked ? 'Unlink' : 'Link'} color={file.linked ? 'primary' : 'default'} onClick={() => onLink(file.id, !file.linked)}>
+              {file.linked ? <LinkIcon fontSize="small" /> : <LinkOff fontSize="small" />}
+            </IconButton>
+          </Tooltip>
+        )}
         <Tooltip title="Remove">
           <IconButton size="small" aria-label="Remove" onClick={() => onRemove(file.id)}><Close fontSize="small" /></IconButton>
         </Tooltip>
@@ -63,7 +127,7 @@ function FileRow({ file, referenceMode, referenceKey, onRename, onRemove, onSet,
             />
             <ToggleButtonGroup
               size="small" disabled={!set.visible}
-              value={CURVES.filter((curve) => set.show[curve.name]).map((curve) => curve.name)}
+              value={CURVES.filter((curve) => set.show[curve.name] && set.has[curve.name]).map((curve) => curve.name)}
               onChange={(e, names) => onSet(set.key, { show: Object.fromEntries(CURVES.map((curve) => [curve.name, names.includes(curve.name)])) })}
             >
               {CURVES.map((curve) => (
@@ -93,14 +157,16 @@ function FileRow({ file, referenceMode, referenceKey, onRename, onRemove, onSet,
  */
 export default function Explorer({ status, active, settings, onSettings, records }) {
   const [files, setFiles] = useState([]);
-  // The test record, the recording type and the equipment line come back as
-  // they were left on the last visit. The title does not. The author is not the Explorer's own:
+  // The test record, the recording type, Custom's two RIAA settings and the equipment line
+  // come back as they were left on the last visit. The title does not. The author is not the Explorer's own:
   // it is the one copy shared with Standard and Advanced, and is saved with their settings.
   const [source, setSource] = useState(() => {
     const saved = loadExplorerSettings();
     return {
       testRecord: knownRecord(saved.testRecord, records),
-      recordingType: RECORDING_TYPES.some((type) => type.value === saved.recordingType) ? saved.recordingType : 'withRIAA',
+      recordingType: EXPLORER_RECORDING_TYPES.some((type) => type.value === saved.recordingType) ? saved.recordingType : 'withRIAA',
+      riaaMode: RIAA_MODES.some((mode) => mode.value === saved.riaaMode) ? saved.riaaMode : 3,
+      riaaInverse: saved.riaaInverse,
     };
   });
   const [view, setView] = useState(() => {
@@ -110,9 +176,16 @@ export default function Explorer({ status, active, settings, onSettings, records
       plotInfo: '', equipInfo: saved.equipInfo,
     };
   });
+  // The "All files" row's selection, and whether files are linked to it. Linked is how new
+  // files start, and it is kept between visits. The refs let a file whose analysis finishes
+  // later take the selection as it is then.
+  const [master, setMaster] = useState(MASTER_START);
+  const [linkFiles, setLinkFiles] = useState(() => loadExplorerSettings().linkFiles);
+  const masterRef = useRef(master);
+  masterRef.current = master;
   useEffect(() => {
-    saveExplorerSettings({ ...source, equipInfo: view.equipInfo });
-  }, [source, view.equipInfo]);
+    saveExplorerSettings({ ...source, equipInfo: view.equipInfo, linkFiles });
+  }, [source, view.equipInfo, linkFiles]);
   const [titleEdited, setTitleEdited] = useState(false);
   const [pickedReference, setPickedReference] = useState(null);
   const [finished, setFinished] = useState({}); // curve set key -> finished curves
@@ -122,7 +195,7 @@ export default function Explorer({ status, active, settings, onSettings, records
   const nextColor = useRef(0);
   const queue = useRef(Promise.resolve());
   const inputRef = useRef(null);
-  const zoomRef = useRef(null); // set by the plot: gives the zoomed region, or null
+  const zoomRef = useRef(null); // set by the plot: gives the region on screen
 
   const patchFile = (id, patch) => setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)));
 
@@ -134,9 +207,12 @@ export default function Explorer({ status, active, settings, onSettings, records
       // label is only what the user has typed; until they type one (renamed), the file is named
       // by what sets it apart from the others loaded. See namedFiles below.
       id: nextId.current++, file, name: file.name, label: baseName(file.name), renamed: false, status: 'queued', sets: [],
+      linked: linkFiles,
       // The record and recording type are the ones chosen when the file was added.
-      // The engine takes the RIAA settings from its records table.
-      settings: { test_record: source.testRecord, recording_type: engineRecordingType(source.recordingType) },
+      // The engine takes the RIAA settings from its records table, or, for Custom, as given here.
+      settings: source.recordingType === CUSTOM
+        ? { test_record: source.testRecord, riaa_mode: source.riaaMode, riaa_inverse: source.riaaInverse }
+        : { test_record: source.testRecord, recording_type: engineRecordingType(source.recordingType) },
     }));
     setFiles((prev) => [...prev, ...items.map(({ file, ...rest }) => rest)]);
 
@@ -165,7 +241,10 @@ export default function Explorer({ status, active, settings, onSettings, records
             has: Object.fromEntries(CURVES.map((curve) => [curve.name, result[curve.name].f.length > 0])),
             result,
           }));
-          patchFile(item.id, { status: 'done', sets, sampleRate: results[0].sample_rate });
+          // A linked file starts with the "All files" row's selection as it is now.
+          setFiles((prev) => prev.map((f) => (f.id === item.id
+            ? { ...f, status: 'done', sets: f.linked ? followMaster(sets, masterRef.current) : sets, sampleRate: results[0].sample_rate }
+            : f)));
         } catch (e) {
           run.failed += 1;
           patchFile(item.id, { status: 'error', error: String(e?.message || e) });
@@ -177,7 +256,7 @@ export default function Explorer({ status, active, settings, onSettings, records
         }
       });
     });
-  }, [source, status]);
+  }, [source, status, linkFiles]);
 
   const removeFile = (id) => setFiles((prev) => prev.filter((f) => f.id !== id));
   // A name the user types is theirs: it is never worked out again.
@@ -191,9 +270,25 @@ export default function Explorer({ status, active, settings, onSettings, records
     const byId = new Map(taking.map((file, index) => [file.id, names[index]]));
     return files.map((file) => (file.renamed || !byId.has(file.id) ? file : { ...file, label: byId.get(file.id) }));
   }, [files]);
-  const patchSet = (key, patch) => setFiles((prev) => prev.map((f) => ({
-    ...f, sets: f.sets.map((set) => (set.key === key ? { ...set, ...patch } : set)),
-  })));
+  // A change made on a file's own row. It takes that file off the "All files" row: from then
+  // on the file is its own, until it is linked again.
+  const patchSet = (key, patch) => setFiles((prev) => prev.map((f) => (f.sets.some((set) => set.key === key)
+    ? { ...f, linked: false, sets: f.sets.map((set) => (set.key === key ? { ...set, ...patch } : set)) }
+    : f)));
+  // Linking a file gives it the "All files" row's selection; unlinking leaves it as it is.
+  const linkFile = (id, linked) => setFiles((prev) => prev.map((f) => (f.id === id
+    ? { ...f, linked, sets: linked ? followMaster(f.sets, master) : f.sets }
+    : f)));
+  // A change on the "All files" row goes to every linked file.
+  const changeMaster = (next) => {
+    setMaster(next);
+    setFiles((prev) => prev.map((f) => (f.linked ? { ...f, sets: followMaster(f.sets, next) } : f)));
+  };
+  // The row's own link: every file linked, or every file on its own; new files start the same way.
+  const linkAllFiles = (linked) => {
+    setLinkFiles(linked);
+    setFiles((prev) => prev.map((f) => ({ ...f, linked, sets: linked ? followMaster(f.sets, master) : f.sets })));
+  };
 
   const referenceMode = view.normMode === 'reference';
   const allSets = useMemo(() => files.filter((f) => f.status === 'done').flatMap((f) => f.sets), [files]);
@@ -254,7 +349,7 @@ export default function Explorer({ status, active, settings, onSettings, records
         plot_info: title || 'Comparison', equip_info: view.equipInfo, author: settings.author,
         normalize, normalize_mode: view.normMode, reference: Math.max(0, drawable.findIndex((entry) => entry.isReference)),
         start_f: null, end_f: endF, smoothing: view.smoothing,
-        // The image covers the region zoomed to on screen. Not zoomed: it is drawn as usual.
+        // The image covers what is on screen: its dB ranges always, its frequency range when zoomed.
         view: zoomRef.current?.() ?? null,
       });
       downloadUrl(`data:image/png;base64,${drawn.png}`, `${base}.png`);
@@ -282,8 +377,22 @@ export default function Explorer({ status, active, settings, onSettings, records
             {records.map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
           </TextField>
           <TextField {...field} select label="Recording Type" value={source.recordingType} onChange={setSourceField('recordingType')}>
-            {RECORDING_TYPES.map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
+            {EXPLORER_RECORDING_TYPES.map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
           </TextField>
+          {source.recordingType === CUSTOM && (
+            <>
+              <TextField {...field} select label="RIAA Mode" value={source.riaaMode} onChange={(e) => setSource({ ...source, riaaMode: Number(e.target.value) })}>
+                {RIAA_MODES.map((m) => <MenuItem key={m.value} value={m.value}>{m.label}</MenuItem>)}
+              </TextField>
+              <TextField
+                {...field} select label="RIAA Inverse" value={source.riaaInverse ? 'true' : 'false'}
+                onChange={(e) => setSource({ ...source, riaaInverse: e.target.value === 'true' })}
+              >
+                <MenuItem value="true">Yes</MenuItem>
+                <MenuItem value="false">No</MenuItem>
+              </TextField>
+            </>
+          )}
         </Box>
         <Box
           onClick={() => !busy && inputRef.current?.click()}
@@ -308,10 +417,14 @@ export default function Explorer({ status, active, settings, onSettings, records
 
       {files.length > 0 && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+          <MasterRow
+            master={master} channels={files.some((file) => file.sets.some((set) => set.channel))}
+            linkFiles={linkFiles} onMaster={changeMaster} onLinkFiles={linkAllFiles}
+          />
           {namedFiles.map((file) => (
             <FileRow
               key={file.id} file={file} referenceMode={referenceMode} referenceKey={referenceKey}
-              onRename={renameFile} onRemove={removeFile} onSet={patchSet} onReference={setPickedReference}
+              onRename={renameFile} onRemove={removeFile} onSet={patchSet} onReference={setPickedReference} onLink={linkFile}
             />
           ))}
         </Box>

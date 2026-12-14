@@ -81,15 +81,19 @@ export function saveAuthor(author) {
 }
 
 /**
- * The Explorer's inputs kept between visits: the test record, the recording type and the
- * equipment line. Its title is not kept, and the author is the shared one above.
+ * The Explorer's inputs kept between visits: the test record, the recording type, the RIAA mode
+ * and inverse used when the recording type is "Custom", the equipment line, and whether files
+ * are linked to the "All files" row. Its title is not kept, and the author is the shared one above.
  */
 const EXPLORER_KEY = 'sjplot_explorer';
 
 export const DEFAULT_EXPLORER_SETTINGS = {
   testRecord: '', // none saved yet: the first record the engine lists
   recordingType: 'withRIAA',
+  riaaMode: 3,
+  riaaInverse: false,
   equipInfo: '',
+  linkFiles: true,
 };
 
 export function loadExplorerSettings() {
@@ -97,7 +101,7 @@ export function loadExplorerSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(EXPLORER_KEY) || '{}');
     for (const key of Object.keys(DEFAULT_EXPLORER_SETTINGS)) {
-      if (typeof saved[key] === 'string') settings[key] = saved[key];
+      if (typeof saved[key] === typeof DEFAULT_EXPLORER_SETTINGS[key]) settings[key] = saved[key];
     }
   } catch { /* nothing saved, or storage is unavailable */ }
   return settings;

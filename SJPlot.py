@@ -1913,6 +1913,14 @@ def comparison_labels(items, settings=None):
     return labels
 
 
+def _across_rows(entries, columns):
+    """
+    Legend entries reordered so that they read in order across each row. matplotlib fills a
+    legend down its columns; given this order it comes out across its rows.
+    """
+    return [entry for column in range(columns) for entry in entries[column::columns]]
+
+
 def draw_comparison(items, settings=None, now=None, stamp=None):
     """
     Draw a comparison of several curve sets on one plot.
@@ -1927,10 +1935,13 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
 
     Harmonics go on a second axis at the right only when a response is also drawn.
 
+    The legend lists the curve sets in the order given, under the plot.
+
     settings["view"], when given, is the region to draw: the axes take its ranges as they
     are, in place of the ranges worked out from the curves.
     """
     import matplotlib.pyplot as plt
+    from matplotlib.font_manager import FontProperties
     from matplotlib.offsetbox import AnchoredText
     from matplotlib.ticker import FuncFormatter
     from matplotlib.transforms import blended_transform_factory
@@ -2009,8 +2020,8 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
     ax.set_ylabel("Amplitude (dB)" if (any_response or any_crosstalk or not any_harmonic) else "Distortion (dB)")
     ax.set_xlabel("Frequency (Hz)")
 
-    if handles:
-        (axtwin if axtwin is not None else ax).legend(handles, handle_labels, loc=8, ncol=10)
+    # The normalize marker below must not move the y range: hold it where it is now.
+    ax.set_ylim(ax.get_ylim())
 
     # Check if NORMALIZE is within the plot range
     in_range = True
@@ -2066,9 +2077,40 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
     if now is None:
         now = datetime.now()
 
-    # Footer, placed as on a standard plot.
     ax_height_inches = ax.get_position().height * fig.get_figheight()
-    y_in_axes_coords = -0.6 / ax_height_inches
+
+    # The legend goes under the axis label, outside the plot, and the image grows downward to
+    # hold it. It is never wider than the plot: it takes as many columns as fit. Entries read
+    # in order across each row.
+    footer_inches = 0.6
+    if handles:
+        renderer = fig.canvas.get_renderer()
+        plot_width = ax.get_window_extent(renderer).width
+        legend_inches = 0.56
+        spacing = {"columnspacing": 1.6, "handlelength": 1.6, "handletextpad": 0.8}
+        # The column count is worked out from the labels' widths, then checked on the legend
+        # as laid out; one fewer is tried if it came out too wide.
+        font = FontProperties(size=plt.rcParams["legend.fontsize"])
+        em = font.get_size_in_points() * fig.dpi / 72
+        widths = [renderer.get_text_width_height_descent(label, font, False)[0]
+                  + (spacing["handlelength"] + spacing["handletextpad"] + spacing["columnspacing"]) * em
+                  for label in handle_labels]
+        fitting = [columns for columns in range(1, min(len(handles), 12) + 1)
+                   if sum(max(widths[column::columns]) for column in range(columns))
+                   <= plot_width + spacing["columnspacing"] * em]
+        for columns in range(max(fitting, default=1), 0, -1):
+            legend = ax.legend(_across_rows(handles, columns), _across_rows(handle_labels, columns),
+                               loc="upper center", ncol=columns, frameon=False,
+                               bbox_to_anchor=(0.5, -legend_inches / ax_height_inches),
+                               borderaxespad=0, borderpad=0, **spacing)
+            legend_box = legend.get_window_extent(renderer)
+            if legend_box.width <= plot_width or columns == 1:
+                break
+            legend.remove()
+        footer_inches = legend_inches + legend_box.height / fig.dpi + 0.14
+
+    # Footer, placed as on a standard plot, or under the legend when there is one.
+    y_in_axes_coords = -footer_inches / ax_height_inches
     trans = blended_transform_factory(fig.transFigure, ax.transAxes)
 
     fig.text(0.125, y_in_axes_coords, settings["equip_info"], alpha=.75, fontsize=10,

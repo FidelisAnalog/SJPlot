@@ -6,6 +6,9 @@ import { colorOf, shownCurves } from '../plot/comparison.js';
 const TICKS = [20, 50, 100, 500, 1000, 5000, 10000, 20000, 50000];
 const TICK_TEXT = ['20', '50', '100', '500', '1k', '5k', '10k', '20k', '50k'];
 const MARKER = '#bf00bf';
+/** The whole plot's height with a legend of one row, and the height its plot area then has. */
+const HEIGHT = 520;
+const PLOT_AREA_HEIGHT = 399;
 
 /** How each kind of curve is drawn, matching the image: dash-dot crosstalk, thin harmonics, the 3rd fainter. */
 const LINES = {
@@ -78,9 +81,11 @@ function rangesToDraw(unzoomed, zoom) {
  *
  * @param {{ shown: object[], normalize: number, normalizeMode: string, active: boolean,
  *           zoomRef: { current: (() => object|null)|null } }} props
- *        zoomRef.current is set to a function giving the zoomed region, for the image download:
- *        { x: [low Hz, high Hz], y: [low dB, high dB], y2: [low dB, high dB] } with only the
- *        ranges that are zoomed, or null when the plot is not zoomed.
+ *        zoomRef.current is set to a function giving the region on screen, for the image download:
+ *        { x: [low Hz, high Hz], y: [low dB, high dB], y2: [low dB, high dB] }. The dB ranges are
+ *        always the ones on screen, zoomed or not (y2 only when there is a distortion axis).
+ *        x is given only when the frequency range is zoomed; otherwise the image keeps its own
+ *        margin either side of the curves.
  */
 export default function ComparisonPlot({ shown, normalize, normalizeMode, active, zoomRef }) {
   const divRef = useRef(null);
@@ -88,7 +93,22 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
   const unzoomed = useRef(null);    // the unzoomed ranges for what is drawn now
   const moving = useRef(false);     // true while this code, not the user, is moving the ranges
   const listening = useRef(false);
+  const height = useRef(HEIGHT);    // the whole plot's height now; more than HEIGHT when the legend runs to several rows
   const theme = useTheme();
+
+  // The legend is under the plot and can run to many rows. Plotly makes room for it by squeezing
+  // the plot. Instead the whole thing grows downward by what the legend needs, and the plot
+  // area keeps the height it has with a one-row legend.
+  const fitHeight = useCallback(() => {
+    const div = divRef.current;
+    const full = div?._fullLayout;
+    if (!full?._size) return;
+    const needed = Math.max(HEIGHT, Math.round(full.height + PLOT_AREA_HEIGHT - full._size.h));
+    if (Math.abs(needed - full.height) < 2) return;
+    height.current = needed;
+    div.style.height = `${needed}px`;
+    Plotly.relayout(div, { height: needed });
+  }, []);
 
   const resetZoom = useCallback(() => {
     const div = divRef.current;
@@ -170,7 +190,7 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       plot_bgcolor: '#1a1a1a',
       font: { color: theme.palette.text.secondary, size: 12 },
       margin: { t: 16, r: secondAxis ? 64 : 24, b: 96, l: 64 },
-      height: 520,
+      height: height.current,
       showlegend: true,
       legend: { orientation: 'h', x: 0, xanchor: 'left', y: -0.16, yanchor: 'top', bgcolor: 'rgba(0,0,0,0)' },
       hovermode: 'x unified',
@@ -211,6 +231,9 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
     }).then(() => {
       if (listening.current) return;
       listening.current = true;
+      // After every draw, a resize included: the legend may have gained or lost rows.
+      div.on('plotly_afterplot', fitHeight);
+      fitHeight();
       // The user moved a range: box zoom, pan, an axis drag, or the plot's zoom buttons.
       div.on('plotly_relayout', (changes) => {
         if (moving.current || !changes) return;
@@ -229,18 +252,15 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
     if (zoomRef) {
       zoomRef.current = () => {
         const held = zoom.current;
-        const region = {};
+        const ranges = rangesToDraw(unzoomed.current, held);
+        const region = { y: ranges.y };
+        if (ranges.y2) region.y2 = ranges.y2;
         if (held.x) region.x = held.x.map((value) => 10 ** value);
-        if (held.y || held.y2) {
-          const ranges = rangesToDraw(unzoomed.current, held);
-          region.y = ranges.y;
-          if (ranges.y2) region.y2 = ranges.y2;
-        }
-        return Object.keys(region).length ? region : null;
+        return region;
       };
     }
     return undefined;
-  }, [shown, normalize, normalizeMode, theme, zoomRef, resetZoom]);
+  }, [shown, normalize, normalizeMode, theme, zoomRef, resetZoom, fitHeight]);
 
   // The plot is laid out while its tab may be hidden; fit it when the tab is shown.
   useEffect(() => {
@@ -249,5 +269,6 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
 
   useEffect(() => () => { if (divRef.current) Plotly.purge(divRef.current); }, []);
 
-  return <div ref={divRef} style={{ width: '100%', height: 520 }} />;
+  // The height is set here once; after that fitHeight keeps it, so it is not a prop React resets.
+  return <div ref={divRef} style={{ width: '100%', height: HEIGHT }} />;
 }

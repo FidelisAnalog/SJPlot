@@ -94,10 +94,16 @@ Give each file its own `"id"` and a `"label"` in its file settings; the label is
 legend shows. In the legend a crosstalk or harmonic line reads `label xtalk`, `label 2h`,
 `label 3h`.
 
+The legend is under the plot, below the axis label, and lists the curve sets in the order
+given, reading across each row. It is never wider than the plot: it takes as many columns
+as fit, and the image grows downward to hold its rows. The footer line goes under it.
+
 To draw only a region, add `"view"` to the comparison's settings:
 `{"x": [low Hz, high Hz], "y": [low dB, high dB], "y2": [low dB, high dB]}`. Any of the
 three may be left out. `y2` is the distortion axis, which exists only when harmonics are
-drawn together with a response.
+drawn together with a response. The page always gives `y` (and `y2` when there is one),
+so the image has the dB range that is on screen, and gives `x` only when the frequency
+range is zoomed. The normalize marker is drawn where it falls and never moves a range.
 
 ## Errors
 

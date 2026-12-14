@@ -15,8 +15,8 @@ export const colorOf = (number) => COLORS[number % COLORS.length];
 export const CURVES = [
   { name: 'response', label: 'Response', suffix: '', short: '' },
   { name: 'crosstalk', label: 'Crosstalk', suffix: ' crosstalk', short: ' xtalk' },
-  { name: 'h2', label: '2nd', suffix: ' 2nd harmonic', short: ' 2h' },
-  { name: 'h3', label: '3rd', suffix: ' 3rd harmonic', short: ' 3h' },
+  { name: 'h2', label: '2h', suffix: ' 2nd harmonic', short: ' 2h' },
+  { name: 'h3', label: '3h', suffix: ' 3rd harmonic', short: ' 3h' },
 ];
 
 /**
