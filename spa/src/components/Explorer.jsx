@@ -13,7 +13,7 @@ import {
   DEFAULT_EQUIP_INFO, RECORDING_TYPES, RIAA_MODES, engineRecordingType, knownRecord,
 } from '../config/testRecords.js';
 import {
-  CURVES, DEFAULT_SMOOTHING, SMOOTHING_CHOICES, baseName, colorOf, comparisonCsv, namesByWhatDiffers, shownCurves, shownSets,
+  CURVES, DEFAULT_SMOOTHING, SMOOTHING_CHOICES, baseName, colorOf, comparisonCsv, levelsFromShown, namesByWhatDiffers, shownCurves, shownSets,
   smoothingMark,
   titleByWhatIsShared,
 } from '../plot/comparison.js';
@@ -23,6 +23,8 @@ import { loadExplorerSettings, saveExplorerSettings } from '../services/savedSet
 
 const STATUS_TEXT = { queued: 'queued…', reading: 'reading…', analyzing: 'analyzing…' };
 const SHRINK = { inputLabel: { shrink: true } };
+/** A frequency box's up and down arrows move it by 100 Hz. */
+const HZ_STEPS = { htmlInput: { step: 100 } };
 /**
  * The Explorer's recording types: the two the records table knows, and "Custom", where the
  * RIAA mode and inverse are chosen by hand, as in Advanced. The record's own filter still applies.
@@ -363,9 +365,10 @@ export default function Explorer({ status, active, settings, onSettings, records
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resultsKey, view.smoothing, view.normMode, normalize, endF, referenceIndex]);
 
+  // In Relative only the curves that are shown set levels: see levelsFromShown.
   const shown = useMemo(
-    () => shownSets(namedFiles, finished, referenceKey, referenceMode),
-    [namedFiles, finished, referenceKey, referenceMode],
+    () => shownSets(namedFiles, levelsFromShown(namedFiles, finished, view.normMode), referenceKey, referenceMode),
+    [namedFiles, finished, view.normMode, referenceKey, referenceMode],
   );
   // Kept the same from one render to the next unless the curves change. A new list each time
   // made the plot draw itself again on every render, which threw away the zoom.
@@ -477,15 +480,16 @@ export default function Explorer({ status, active, settings, onSettings, records
       <Paper sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
         <Box sx={GRID}>
           <TextField {...field} select label="Octave Smoothing" value={view.smoothing} onChange={(e) => setView({ ...view, smoothing: Number(e.target.value) })}>
-            {SMOOTHING_CHOICES.map((choice) => <MenuItem key={choice.value} value={choice.value}>{choice.label}</MenuItem>)}
+            {SMOOTHING_CHOICES.map((choice) => <MenuItem key={choice.value} value={choice.value}>{choice.menu ?? choice.label}</MenuItem>)}
           </TextField>
           <TextField {...field} select label="Normalization Mode" value={view.normMode} onChange={setViewField('normMode')}>
-            <MenuItem value="same_point">Every curve at the same point</MenuItem>
-            <MenuItem value="reference">Against one reference curve</MenuItem>
-            <MenuItem value="balance">Channel balance (right against its left)</MenuItem>
+            {/* The tool's own terms, in Advanced's order. The Explorer starts on Absolute. */}
+            <MenuItem value="balance">Relative (L at 0 dB, R relative to L)</MenuItem>
+            <MenuItem value="same_point">Absolute</MenuItem>
+            <MenuItem value="reference">Reference</MenuItem>
           </TextField>
-          <TextField {...field} type="number" label="Normalize (Hz)" value={view.normalize} onChange={setViewField('normalize')} />
-          <TextField {...field} type="number" label="End Frequency (Hz)" value={view.endF} onChange={setViewField('endF')} slotProps={SHRINK} />
+          <TextField {...field} type="number" label="Normalize (Hz)" value={view.normalize} onChange={setViewField('normalize')} slotProps={HZ_STEPS} />
+          <TextField {...field} type="number" label="End Frequency (Hz)" value={view.endF} onChange={setViewField('endF')} slotProps={{ ...SHRINK, ...HZ_STEPS }} />
         </Box>
       </Paper>
 

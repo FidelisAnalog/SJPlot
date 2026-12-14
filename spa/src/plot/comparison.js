@@ -22,10 +22,11 @@ export const CURVES = [
 /**
  * Smoothing choices, as the engine takes them: a fraction of an octave, 0 for none. Larger is
  * heavier. 1/24 octave is the standard plot's, and the Explorer starts on it.
+ * label is the fraction itself; menu, where given, is what the drop-down shows in its place.
  */
 export const SMOOTHING_CHOICES = [
   { value: 0, label: 'None' },
-  { value: 1 / 24, label: '1/24' },
+  { value: 1 / 24, label: '1/24', menu: '1/24 (default)' },
   { value: 1 / 12, label: '1/12' },
   { value: 1 / 6, label: '1/6' },
   { value: 1 / 3, label: '1/3' },
@@ -40,6 +41,40 @@ export const DEFAULT_SMOOTHING = 1 / 24;
 export function smoothingMark(value) {
   if (!value || value === DEFAULT_SMOOTHING) return '';
   return SMOOTHING_CHOICES.find((entry) => entry.value === value)?.label ?? '';
+}
+
+/**
+ * Finished curves with their levels set only by what is shown.
+ *
+ * In Relative ("balance") a file's left response sets the level for both of its sweeps. The
+ * engine works that out for every sweep loaded, shown or not. Here it is put right for a file
+ * whose left is not shown: its other sweeps are moved to the level each would set itself, so
+ * that 0 dB on the plot is always the level of a curve that is on it. The engine gives both
+ * numbers for each sweep: "level", what it subtracted, and "own_level", what the sweep alone
+ * would have had subtracted. Moving the curves by their difference is all it takes, so showing
+ * or hiding a curve asks nothing of the engine.
+ *
+ * In the other modes nothing changes: Absolute sets every curve by itself, and Reference's
+ * reference is always one of the curves shown.
+ *
+ * @returns {object} finished, with the moved sets replaced by copies.
+ */
+export function levelsFromShown(files, finished, mode) {
+  if (mode !== 'balance') return finished;
+  const out = { ...finished };
+  for (const file of files) {
+    if (file.status !== 'done') continue;
+    const visible = file.sets.filter((set) => set.visible && finished[set.key]);
+    if (visible.some((set) => set.channel === 'L')) continue;
+    for (const set of visible) {
+      const done = finished[set.key];
+      const move = done.level - done.own_level;
+      if (!move) continue;
+      const moved = Object.fromEntries(CURVES.map((curve) => [curve.name, { f: done[curve.name].f, db: done[curve.name].db.map((value) => value + move) }]));
+      out[set.key] = { ...done, ...moved, level: done.own_level };
+    }
+  }
+  return out;
 }
 
 /**

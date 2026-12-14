@@ -1288,7 +1288,7 @@ def normalize_level(measurement, settings=None, curves=None):
     return float(aout[i])
 
 
-def normalize_levels(measurements, settings=None, curves=None):
+def normalize_levels(measurements, settings=None, curves=None, own=None):
     """
     The level to subtract from each measurement, by the normalizing mode.
 
@@ -1299,14 +1299,16 @@ def normalize_levels(measurements, settings=None, curves=None):
                   sets the level for all, so all keep their level against it.
 
     In:  a list of measurements; settings - see SETTINGS_DEFAULTS;
-         curves - each measurement's curves already trimmed and smoothed, if the caller has them.
+         curves - each measurement's curves already trimmed and smoothed, if the caller has them;
+         own - the level each measurement sets by itself (normalize_level), if the caller has them.
     Out: a list of numbers, one per measurement.
     """
     settings = _plot_settings(settings, measurements)
     mode = settings["normalize_mode"]
     if curves is None:
         curves = [None] * len(measurements)
-    own = [normalize_level(measurement, settings, done) for measurement, done in zip(measurements, curves)]
+    if own is None:
+        own = [normalize_level(measurement, settings, done) for measurement, done in zip(measurements, curves)]
 
     if mode == "same_point":
         return own
@@ -1328,16 +1330,19 @@ def trim_smooth_normalize(measurements, settings=None):
 
     In:  a list of measurements; settings - see SETTINGS_DEFAULTS.
     Out: a list in the same order: each measurement with its four curves finished, plus
-         "level", the number that was subtracted.
+         "level", the number that was subtracted, and "own_level", the number that would
+         have been subtracted had this measurement set its level by itself.
     """
     settings = _plot_settings(settings, measurements)
     curves = [_trim_and_smooth(measurement, settings) for measurement in measurements]
-    levels = normalize_levels(measurements, settings, curves)
+    own_levels = [normalize_level(measurement, settings, done) for measurement, done in zip(measurements, curves)]
+    levels = normalize_levels(measurements, settings, curves, own_levels)
 
     finished = []
-    for measurement, own, level in zip(measurements, curves, levels):
+    for measurement, own, level, own_level in zip(measurements, curves, levels, own_levels):
         done = {key: value for key, value in measurement.items() if key not in CURVE_NAMES}
         done["level"] = level
+        done["own_level"] = own_level
         for name in CURVE_NAMES:
             f, a = own[name]
             done[name] = {"f": f, "db": [x - level for x in a] if len(a) > 0 else []}

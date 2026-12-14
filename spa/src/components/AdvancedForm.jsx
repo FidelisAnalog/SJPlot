@@ -5,6 +5,8 @@ import {
 import { GRID } from './StandardForm.jsx';
 
 const SHRINK = { inputLabel: { shrink: true } };
+/** A frequency box's up and down arrows move it by 100 Hz. */
+const HZ_STEPS = { htmlInput: { step: 100 } };
 
 function Section({ title, children }) {
   return (
@@ -45,11 +47,11 @@ export default function AdvancedForm({ values, onChange, disabled, records }) {
         <TextField {...field} select label="Plot Style" value={values.plotStyle} onChange={set('plotStyle')}>
           {PLOT_STYLES.map((s) => <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>)}
         </TextField>
-        <TextField {...field} type="number" label="Normalize (Hz)" value={values.normalize} onChange={set('normalize')} />
+        <TextField {...field} type="number" label="Normalize (Hz)" value={values.normalize} onChange={set('normalize')} slotProps={HZ_STEPS} />
         <TextField {...field} type="number" label="Start Frequency (Hz)" placeholder="Optional: e.g., 20"
-          value={values.startF} onChange={set('startF')} slotProps={SHRINK} />
+          value={values.startF} onChange={set('startF')} slotProps={{ ...SHRINK, ...HZ_STEPS }} />
         <TextField {...field} type="number" label="End Frequency (Hz)" placeholder="Optional: e.g., 20000"
-          value={values.endF} onChange={set('endF')} slotProps={SHRINK} />
+          value={values.endF} onChange={set('endF')} slotProps={{ ...SHRINK, ...HZ_STEPS }} />
         <TextField {...field} select label="Normalization Mode" value={values.normMode} onChange={set('normMode')}>
           <MenuItem value="relative">Relative</MenuItem>
           <MenuItem value="absolute">Absolute</MenuItem>

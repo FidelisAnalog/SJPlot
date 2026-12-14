@@ -80,6 +80,12 @@ Normalising modes (`normalize_mode`):
 - `same_point`: every response reads 0 dB at the `normalize` frequency.
 - `reference`: the Result at index `reference` sets the level for all.
 
+Each finished result carries `level`, the number that was subtracted from its curves, and
+`own_level`, the number that would have been subtracted had it set its level by itself.
+The page's Explorer uses the two in `balance`: when a recording's left is not shown, it
+moves the right by their difference, so the right sits at 0 dB itself, without asking the
+engine again.
+
 ## Comparing several
 
 ```python
