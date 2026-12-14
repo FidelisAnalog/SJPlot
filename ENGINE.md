@@ -57,8 +57,10 @@ Every file takes one path, and no setting chooses another:
 1. `read_wav(source)` reads the WAV file.
 2. `resample_and_equalize(audio, rate, file_settings)` resamples a file below 96 kHz to
    96 kHz, then applies the RIAA filters and the record's own filter, on the whole file.
-   The filters exist for 96 kHz only, so a file above 96 kHz can be run only with no RIAA
-   filter and no record filter; asking for one stops with an error.
+   A file above 96 kHz keeps its own rate. The filters exist for 96, 176.4 and 192 kHz
+   (`FILTER_COEFFICIENTS`), so a file at 176.4 or 192 kHz is filtered at its rate. A file at
+   any other rate above 96 kHz can be run only with no RIAA filter and no record filter;
+   asking for one stops with an error.
 3. `extract_sweeps(audio, rate, sample_rate)` finds the sweeps and cuts them out.
    `sample_rate` is the file's own rate, before any resampling. See "How the sweeps are
    found".
@@ -97,7 +99,7 @@ equalization sits at twice the standard frequencies. The engine puts that right 
 record's own filter, applied to the whole file before the sweeps are found: the bass RIAA
 filter with both turnover frequencies doubled (100 Hz and 1 kHz), 0 dB at 1 kHz. A recording
 made with RIAA has both RIAA filters undone first; one made without RIAA gets the record's
-own filter alone. The coefficients are for 96 kHz.
+own filter alone. The table has it for 96, 176.4 and 192 kHz.
 
 ## The numbers
 
@@ -213,7 +215,8 @@ range is zoomed. The normalize marker is drawn where it falls and never moves a 
 A problem is raised as `ValueError` with a plain sentence:
 
 - "No sweep was found in this file."
-- "RIAA and a record's own filter need a file at 96 kHz or below. This file is 192 kHz."
+- "RIAA and a record's own filter need a file at 192 kHz, 176.4 kHz, or 96 kHz or below.
+  This file is 384 kHz."
 - "Unknown test record", "Unknown recording type", "Unknown normalizing mode", "Unknown plot
   style", each followed by the value given.
 - "The record's end frequency was asked for, and the record is not known."

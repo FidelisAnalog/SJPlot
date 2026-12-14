@@ -35,7 +35,7 @@ The page has three tabs.
 ### The recording
 - A WAV file, mono or stereo.
 - Either the whole band of sweeps in one take, with a little lead-in and lead-out, or a single sweep already cut out.
-- A file below 96 kHz is resampled to 96 kHz. A file above 96 kHz can only be analyzed without RIAA processing and without a record's own filter.
+- A file below 96 kHz is resampled to 96 kHz. A file at 176.4 or 192 kHz is analyzed at its own rate, with RIAA processing and a record's own filter when they are asked for. A file at any other rate above 96 kHz can only be analyzed without them.
 
 ### Linking to a file
 A link of the form `https://myhi.fi/tools/sjplot?file=<address of a WAV file>` opens the page with that file loaded as the first file. The file has to be somewhere a browser is allowed to fetch it from. Dropbox share links work.

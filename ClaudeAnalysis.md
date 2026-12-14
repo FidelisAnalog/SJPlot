@@ -88,10 +88,11 @@ Everything here is done to the whole file, before the sweeps are found.
 |---|---|
 | Below 96 kHz | Resampled to 96 kHz with `scipy.signal.resample` (the Fourier method), to `int(len(audio) * 96000 / Fs)` samples |
 | 96 kHz | Used as it is |
-| Above 96 kHz | Used at its own rate. If a RIAA filter or a record's own filter is asked for, it stops: "RIAA and a record's own filter need a file at 96 kHz or below." |
+| 176.4 or 192 kHz | Used at its own rate, filters included |
+| Any other rate above 96 kHz | Used at its own rate. If a RIAA filter or a record's own filter is asked for, it stops: "RIAA and a record's own filter need a file at 192 kHz, 176.4 kHz, or 96 kHz or below." |
 
-The filters exist as coefficients for 96 kHz only (`FILTER_COEFFICIENTS`), which is the
-reason for both rules.
+The filters exist as coefficients for 96, 176.4 and 192 kHz (`FILTER_COEFFICIENTS`), which
+is the reason for these rules.
 
 ### The RIAA filters
 
@@ -99,12 +100,37 @@ reason for both rules.
 
 The RIAA curve has three time constants: 3180 µs (50.05 Hz) and 318 µs (500.5 Hz), which
 together are the bass part, and 75 µs (2122 Hz), the treble part. Each part is one
-second-order filter, applied with `scipy.signal.lfilter` along the samples:
+second-order filter, applied with `scipy.signal.lfilter` along the samples. Each reads 0 dB
+at 1 kHz.
 
-| Filter | b | a |
-|---|---|---|
-| Treble (`riaa_treble`) | 0.1254979638905360, 0.0458786797031512, 0.0018820452752401 | 1, -0.66168391, -0.18158841 |
-| Bass (`riaa_bass`) | 0.90861261463964900, -0.52293147388301200, -0.34491369168550900 | 1, -0.60450091, -0.39094593 |
+| Rate | Filter | b | a |
+|---|---|---|---|
+| 96 kHz | Treble (`riaa_treble`) | 0.1254979638905360, 0.0458786797031512, 0.0018820452752401 | 1, -0.66168391, -0.18158841 |
+| 96 kHz | Bass (`riaa_bass`) | 0.90861261463964900, -0.52293147388301200, -0.34491369168550900 | 1, -0.60450091, -0.39094593 |
+| 176.4 kHz | Treble | 0.07032932075245871, 0.027466518942170618, 0.0012309462006170808 | 1, -0.69674359564522, -0.2136771476311 |
+| 176.4 kHz | Bass | 0.9025701334986438, -0.7616444569768529, -0.12277004786350422 | 1, -0.85975184994654, -0.13822043129457 |
+| 192 kHz | Treble | 0.0648684372540555, 0.02445827191073936, 0.0010458330602338172 | 1, -0.7143715651349059, -0.20387798734929968 |
+| 192 kHz | Bass | 0.9019826370591387, -0.5369549362378594, -0.34468313894757874 | 1, -0.60991836665895, -0.38780944269036 |
+
+A digital filter cannot copy the analog curve exactly, so its numbers are searched for: the
+ones that keep its level closest to the curve over a chosen range of frequencies (Scott
+Wurcer's method, Linear Audio Volume 10). The 96 kHz pair is Wurcer's published design,
+matched from 20 Hz to 20 kHz. The 176.4 and 192 kHz pairs are by the same method, with the
+treble filter matched from 20 Hz to 50 kHz. How far each treble filter is from the analog
+75 µs curve, in level, with 1 kHz lined up (the worst point in each stretch):
+
+| Stretch | 96 kHz | 176.4 kHz | 192 kHz |
+|---|---|---|---|
+| 20 Hz to 20 kHz | 0.0002 dB | 0.0001 dB | 0.00004 dB |
+| 20 to 30 kHz | 0.006 dB at 30 kHz | 0.0001 dB | 0.00003 dB |
+| 30 to 40 kHz | 0.19 dB at 40 kHz | 0.0001 dB | 0.0001 dB |
+| 40 to 48 kHz | 1.04 dB at 48 kHz | 0.0001 dB | 0.0001 dB |
+| 48 to 50 kHz | | 0.0001 dB | 0.0001 dB |
+
+The 96 kHz treble filter cuts too little up there: it is more than 0.05 dB off from
+35.5 kHz. A 96 kHz recording made with RIAA of a record that sweeps to 50 kHz therefore
+reads low above that, by 0.19 dB at 40 kHz. The bass filters are within 0.0002 dB of the
+analog curve at every rate. A filter's inverse is off by the same amounts the other way.
 
 | `riaa_mode` | Applied |
 |---|---|
@@ -148,12 +174,17 @@ Three records have processing of their own:
   to 40 Hz. Every point from 40 Hz up to 500 Hz gets
   `20*log10((f/500)^((-6.02/20)/log10(2)))` added, which is 6.02 dB for each octave below
   500 Hz: nothing at 500 Hz, 6.02 dB at 250 Hz, 21.9 dB at 40 Hz.
-- **XG-7001**, a filter on the whole file (`normxg7001`): b = 1.0080900, -0.9917285, 0;
-  a = 1, -0.9998364, 0.
+- **XG-7001**, a filter on the whole file (`normxg7001`). It is a first-order bass boost
+  that turns over at 250 Hz and levels off at 2.5 Hz; it reads +0.263 dB at 1 kHz and 0 dB
+  at the top. At 96 kHz: b = 1.0080900, -0.9917285, 0; a = 1, -0.9998364, 0. The 176.4 and
+  192 kHz ones are that filter's own pole and zero carried to the rate, and are within
+  0.0002 dB of it from 20 Hz to 48 kHz.
 - **Ortofon (flokason)**, a filter on the whole file (`norm_ortofon_flokason`): the bass RIAA
   filter with both turnover frequencies doubled (100 Hz and 1 kHz), 0 dB at 1 kHz.
-  b = 0.73137993061956, -0.39063797071820, -0.27569578143734;
+  At 96 kHz: b = 0.73137993061956, -0.39063797071820, -0.27569578143734;
   a = 1, -0.59106473412185, -0.39977762693709.
+
+The 176.4 and 192 kHz numbers for both are in `FILTER_COEFFICIENTS`.
 
 A record's filter is applied after the RIAA filters. The record's end frequency is used only
 when a plot asks for `end_f: "record"`.
@@ -506,8 +537,11 @@ step is most of the time.
 
 - **Levels are not calibrated.** A measurement's levels depend on the file's sample format.
   Only finished curves mean something, as dB against the normalize point.
-- **The filters are for 96 kHz.** A file above 96 kHz can be analyzed only with no RIAA
-  filter and no record filter.
+- **The filters are for 96, 176.4 and 192 kHz.** A file at any other rate above 96 kHz can
+  be analyzed only with no RIAA filter and no record filter.
+- **The 96 kHz treble filter leaves the RIAA curve above 31 kHz**: 0.05 dB at 35.5 kHz,
+  0.19 dB at 40 kHz. It matters only to a 96 kHz recording made with RIAA of a record that
+  sweeps to 50 kHz.
 - **A window in which something else is louder than the sweep is lost.** It is filed at that
   other thing's frequency and dropped. Nothing tries to recover it.
 - **The harmonic curves start at 35 Hz** and stop below the response's end (section 4.6 and

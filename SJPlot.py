@@ -252,7 +252,17 @@ def riaa_settings(file_settings):
 # ---------------------------------------------------------------------------
 
 # Filter coefficients, by sample rate: (b, a) for each filter. A rate with no entry has
-# no filters, so a file at that rate can only be run without them.
+# no filters, so a file at that rate can only be run without them. A file below 96 kHz is
+# resampled to 96 kHz first, so 96 kHz is the lowest rate here.
+#
+# The RIAA bass and treble filters and the Ortofon filter each read 0 dB at 1 kHz. The
+# XG-7001 filter reads +0.263 dB at 1 kHz and 0 dB at the top, at every rate.
+#
+# 96 kHz: the RIAA pair is Scott Wurcer's published design, matched to the analog curve from
+# 20 Hz to 20 kHz; its treble filter leaves the curve above that (0.05 dB at 35.5 kHz, 1 dB
+# at 48 kHz). 176.4 and 192 kHz: by the same method, with the treble filter matched from
+# 20 Hz to 50 kHz, so it holds across a record that sweeps to 50 kHz. The XG-7001 filter at
+# those two rates is the 96 kHz one's own pole and zero carried to the rate.
 FILTER_COEFFICIENTS = {
     96000: {
         "riaa_treble": ([0.1254979638905360, 0.0458786797031512, 0.0018820452752401],
@@ -263,6 +273,26 @@ FILTER_COEFFICIENTS = {
                         [1, -0.9998364, 0]),
         "ortofon_flokason": ([0.73137993061956, -0.39063797071820, -0.27569578143734],
                              [1, -0.59106473412185, -0.39977762693709]),
+    },
+    176400: {
+        "riaa_treble": ([0.07032932075245871, 0.027466518942170618, 0.0012309462006170808],
+                        [1, -0.69674359564522, -0.2136771476311]),
+        "riaa_bass":   ([0.9025701334986438, -0.7616444569768529, -0.12277004786350422],
+                        [1, -0.85975184994654, -0.13822043129457]),
+        "xg7001":      ([1.0043988058373827, -0.995494256162043, 0],
+                        [1, -0.9999109626668163, 0]),
+        "ortofon_flokason": ([0.7217379791932038, -0.5684519922583053, -0.12352319581985205],
+                             [1, -0.81909239540313, -0.17671739852529]),
+    },
+    192000: {
+        "riaa_treble": ([0.0648684372540555, 0.02445827191073936, 0.0010458330602338172],
+                        [1, -0.7143715651349059, -0.20387798734929968]),
+        "riaa_bass":   ([0.9019826370591387, -0.5369549362378594, -0.34468313894757874],
+                        [1, -0.60991836665895, -0.38780944269036]),
+        "xg7001":      ([1.0040406902642318, -0.9958596056578715, 0],
+                        [1, -0.9999181966542432, 0]),
+        "ortofon_flokason": ([0.7207990347280596, -0.38849216527059066, -0.29911791882441646],
+                             [1, -0.56795182743937, -0.42737560868134]),
     },
 }
 
@@ -313,6 +343,8 @@ def resample_and_equalize(audio, Fs, file_settings=None):
     """
     Resample to 96 kHz if the rate is lower, then apply the RIAA filters and the record's
     own filter, as the file's settings ask. All on the whole file, before the sweeps are found.
+    A file above 96 kHz keeps its rate and is filtered at it. If a filter is asked for and
+    FILTER_COEFFICIENTS has none for that rate, this stops with a message.
 
     In:  audio, Fs - as read_wav returns them. file_settings - see FILE_DEFAULTS.
     Out: audio, rate.
@@ -322,8 +354,9 @@ def resample_and_equalize(audio, Fs, file_settings=None):
     record = record_of(file_settings["test_record"])
     signal_filter = record.get("signal_filter") if record else None
 
-    if Fs > 96000 and (riaa_mode != 0 or signal_filter is not None):
-        raise ValueError("RIAA and a record's own filter need a file at 96 kHz or below. "
+    if Fs > 96000 and Fs not in FILTER_COEFFICIENTS and (riaa_mode != 0 or signal_filter is not None):
+        higher = "".join(f"{rate / 1000:g} kHz, " for rate in sorted(FILTER_COEFFICIENTS, reverse=True) if rate > 96000)
+        raise ValueError(f"RIAA and a record's own filter need a file at {higher}or 96 kHz or below. "
                          f"This file is {Fs / 1000:g} kHz.")
 
     if Fs <96000:
