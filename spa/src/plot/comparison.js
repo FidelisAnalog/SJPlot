@@ -20,15 +20,18 @@ export const CURVES = [
 ];
 
 /**
- * Smoothing choices: the filter's width, in octaves. Larger is heavier. The first is the
- * standard plot's, and each of the others is that many times as wide.
+ * Smoothing choices, as the engine takes them: a fraction of an octave, 0 for none. Larger is
+ * heavier. 1/24 octave is the standard plot's, and the Explorer starts on it.
  */
 export const SMOOTHING_CHOICES = [
-  { value: 1 / 24, label: 'Standard' },
-  { value: 1 / 12, label: '×2' },
-  { value: 1 / 6, label: '×4' },
-  { value: 1 / 2, label: '×12' },
+  { value: 0, label: 'None' },
+  { value: 1 / 24, label: '1/24' },
+  { value: 1 / 12, label: '1/12' },
+  { value: 1 / 6, label: '1/6' },
+  { value: 1 / 3, label: '1/3' },
+  { value: 1 / 2, label: '1/2' },
 ];
+export const DEFAULT_SMOOTHING = 1 / 24;
 
 /**
  * The curve sets being shown, in file order, each with its legend label.

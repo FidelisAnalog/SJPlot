@@ -112,7 +112,8 @@ SETTINGS_DEFAULTS = {
     "start_f": None,                            # the frequency range of interest; None means all
     "end_f": None,                              # of it. Curves are trimmed to it BEFORE smoothing.
                                                 # end_f may be "record": the record's own end frequency
-    "smoothing": 1/24,                          # the smoothing filter's width, in octaves; larger is heavier
+    "smoothing": 1/24,                          # smoothing, as a fraction of an octave: 1/24 is 1/24 octave
+                                                # smoothing; larger is heavier. None or 0: no smoothing
     "smoothing_order": 3,                       # the smoothing filter's order
     "override_y_limit_value": None,             # two numbers for the y axis
     "view": None,                               # comparison image only: the region to draw, as
@@ -1190,6 +1191,12 @@ def trim_to_range(measurement, settings):
 # finer than the closest points a curve has (100 Hz apart at 48 kHz is 1/333 of an octave).
 SMOOTHING_GRID_PER_OCTAVE = 400
 
+# "1/N octave smoothing" usually means each point becomes the average over a band 1/N octave
+# wide. Such an average lets half of a ripple through when the ripple is this many times as
+# wide as the band (crest to crest). The filter here is set to do the same: it lets half
+# through at the same ripple.
+RIPPLE_HALVED_PER_BAND = 1.6574
+
 
 def smooth(frequencies, levels, settings):
     """
@@ -1200,21 +1207,23 @@ def smooth(frequencies, levels, settings):
     evenly spaced log-frequency grid, with straight lines between its points; filtered
     there, forward and back; and read back at its own frequencies.
 
-    settings["smoothing"] is the filter's width in octaves. Ripples narrower than that are
-    taken out and wider ones are kept, and that holds alike everywhere on a plot's
-    frequency axis. Where a curve's points are further apart than the width, the curve
-    comes through as it is.
+    settings["smoothing"] is the amount of smoothing as a fraction of an octave: 1/24 is
+    1/24 octave smoothing. The filter is matched to an average over a band that wide at the
+    ripple both cut to half: a ripple RIPPLE_HALVED_PER_BAND times as wide as the band,
+    crest to crest. Narrower ripples are cut more and wider ones less, and that holds alike
+    everywhere on a plot's frequency axis. Where a curve's points are further apart than
+    that ripple, the curve is changed little. None or 0 is no smoothing.
 
     Past each end the curve is continued as its own mirror image through its end point,
-    over two widths. A curve's first and last points therefore come out unchanged.
+    over two such ripples. A curve's first and last points therefore come out unchanged.
 
     Out: the smoothed levels. A curve of fewer than two points comes back as it is, and so
-         does any curve when the width is finer than the grid.
+         does any curve when there is no smoothing or the setting is finer than the grid.
     """
     frequencies, levels = np.asarray(frequencies, dtype=float), np.asarray(levels, dtype=float)
-    width = settings["smoothing"]
-    if len(levels) < 2:
+    if len(levels) < 2 or not settings["smoothing"]:
         return levels
+    width = settings["smoothing"]*RIPPLE_HALVED_PER_BAND    # the ripple cut to half, in octaves
 
     octaves = np.log2(frequencies)
     grid = np.linspace(octaves[0], octaves[-1], max(2, int(np.ceil((octaves[-1] - octaves[0])*SMOOTHING_GRID_PER_OCTAVE)) + 1))

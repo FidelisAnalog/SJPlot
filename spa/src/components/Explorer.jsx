@@ -13,7 +13,7 @@ import {
   DEFAULT_EQUIP_INFO, RECORDING_TYPES, RIAA_MODES, engineRecordingType, knownRecord,
 } from '../config/testRecords.js';
 import {
-  CURVES, SMOOTHING_CHOICES, baseName, colorOf, comparisonCsv, namesByWhatDiffers, shownCurves, shownSets,
+  CURVES, DEFAULT_SMOOTHING, SMOOTHING_CHOICES, baseName, colorOf, comparisonCsv, namesByWhatDiffers, shownCurves, shownSets,
   titleByWhatIsShared,
 } from '../plot/comparison.js';
 import { analyzeFile, drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
@@ -210,7 +210,7 @@ export default function Explorer({ status, active, settings, onSettings, records
   const [view, setView] = useState(() => {
     const saved = loadExplorerSettings();
     return {
-      smoothing: SMOOTHING_CHOICES[0].value, normMode: 'same_point', normalize: '1000', endF: '20000',
+      smoothing: DEFAULT_SMOOTHING, normMode: 'same_point', normalize: '1000', endF: '20000',
       plotInfo: '', equipInfo: saved.equipInfo,
     };
   });
@@ -480,6 +480,7 @@ export default function Explorer({ status, active, settings, onSettings, records
               <ToggleButton key={choice.value} value={choice.value} sx={{ textTransform: 'none', px: 1.5, py: 0.25 }}>{choice.label}</ToggleButton>
             ))}
           </ToggleButtonGroup>
+          <Typography variant="body2" color="text.secondary">octave</Typography>
         </Box>
         <Box sx={{ ...GRID, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' } }}>
           <TextField {...field} select label="Normalization Mode" value={view.normMode} onChange={setViewField('normMode')}>
