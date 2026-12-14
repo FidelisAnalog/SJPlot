@@ -97,3 +97,113 @@ drawn together with a response.
 
 Problems with a file are raised as `ValueError` with a plain sentence, for example when
 no pilot tone is found or the file is not a sweep.
+
+## How a sweep is analyzed
+
+This section describes the analysis as it is in the engine now (`SJPlot.py`, the section
+"The analysis"). The sections above still use function names from before the engine was
+restructured.
+
+### What a point on a curve is
+
+The analysis goes over a sweep once per band. In each band it cuts the audio into windows,
+finds each window's strongest frequency, and files the window's level at that frequency.
+A point on a curve is the average of the windows filed at its frequency.
+
+| Band | Points every | Window length |
+|---|---|---|
+| 20 to 45 Hz | 5 Hz | 200 ms |
+| 50 to 90 Hz | 10 Hz | 100 ms |
+| 100 to 980 Hz | 20 Hz | 50 ms |
+| 1 kHz and up | 100 Hz | 10 ms |
+
+For each window the engine keeps four levels: the strongest line (the response), the other
+channel at that line (crosstalk), and the strongest line near twice and near three times
+that frequency (the 2nd and 3rd harmonic).
+
+### The steps for one band
+
+1. **`band_stretch`: find the band's part of the sweep.** The sweep finder works out where
+   the tone is, once per 50 ms, in order to find the sweep. It hands that on with each
+   sweep (`track`). A band is walked only where the tone is in it: from where the tone is
+   1.25 times below the band's first frequency to where it is 1.25 times above its last,
+   plus half a second at each end (`STRETCH_WIDER`, `STRETCH_MARGIN_S`). Before this, every
+   band walked the whole sweep, so the 10 ms windows also covered the stretch where the
+   sweep was in the bass, and anything loud there was filed as a treble point.
+
+2. **`measure_windows`: measure every window, overlapped 4 to 1.** A new window starts
+   every quarter of a window length (`WINDOWS_PER_LENGTH`). The window is tapered so that
+   its middle quarter carries 79% of its weight. Placed back-to-back, windows look hard at
+   about a quarter of the audio and barely at the rest; a point is then the average of a
+   few spot checks, and its value depends on where the cut of the sweep happens to start.
+   At 4 to 1 every part of the audio is weighed alike, to within 6%. The windows are
+   transformed many at a time (`SAMPLES_AT_ONCE`), as a view of the audio taken block by
+   block; each window's numbers are the same as when it is transformed alone.
+
+3. **`drop_outlier_windows`: take out the windows that are not the sweep.** A window is
+   dropped, from all four curves, when any of these holds:
+   - *It is outside the sweep's range.* It is filed more than one frequency step outside
+     the sweep's first to last frequency, as the finder gives them.
+   - *It is not where the sweep is* (`on_the_sweep`). Its strongest frequency lies more
+     than 2 steps outside what the windows around it read: the median of the 10 window
+     lengths before it and the median of the 10 after it (`ORDER_STEPS`, `ORDER_LENGTHS`).
+     Nothing is assumed about how fast the sweep moves or which way. A tick while the
+     sweep is elsewhere fails this.
+   - *Its level is off* (`level_against_neighbors`). It is more than 0.5 dB from the
+     median of the windows within 5 window lengths either side, and more than 4 times
+     those neighbors' own scatter (`LEVEL_FLOOR_DB`, `LEVEL_TIMES`, `LEVEL_LENGTHS`). A
+     dropout or a tick while the sweep is at that frequency fails this; a cartridge's
+     response does not change like that from one window to the next. The second test
+     keeps the rule quiet where a sweep sinks into noise and every window scatters.
+
+4. **`average_by_frequency`: average what is left**, frequency by frequency. This step is
+   unchanged.
+
+A window in which something else is louder than the sweep is filed at that other thing's
+frequency and is lost to the curve. Nothing tries to recover it.
+
+### How it was judged
+
+The test: take one sweep, cut it out of the recording two ways that start about 50 ms
+apart, analyze both the same way, and compare the curves as the Standard plot draws them.
+The cartridge is the same, so any difference comes from the analysis. On 13 full
+recordings (26 sweeps), up to 20 kHz:
+
+| Curve | Back-to-back windows, no rules | Overlapped 4 to 1, the three rules |
+|---|---|---|
+| Response, points more than 0.05 dB apart | 204 of 6,077 | 8 |
+| Crosstalk, points more than 1 dB apart | 24 | 1 |
+| 2nd harmonic, points more than 1 dB apart | 178 | 5 |
+| 3rd harmonic, points more than 1 dB apart | 231 of 5,024 | 8 |
+
+Seven of the 8 response points are a sweep's first point or two, where the two cuts hold
+different audio; the largest is 0.21 dB. The overlap and the rules need each other: with
+the rules alone 184 response points still differ, and with the overlap alone more points
+differ than before, because every tick and dropout is then seen.
+
+Other overlaps were measured. At 5 to 1 the audio is weighed exactly evenly; it did no
+better than 4 to 1. At 8 to 1 the ordinary difference between the two cuts halves again
+on the harmonics, the points that are far apart hardly change, and the analysis takes
+about twice as long.
+
+On cut files (one sweep per file) the largest changes against the old analysis came from
+the first 50 ms of the file: windows 35 to 50 dB below the tone were filed at 1 kHz or at
+single frequencies from 11 to 17 kHz and averaged in. At 1 kHz, the point that sets 0 dB,
+that put a whole curve 0.07 to 0.15 dB too high; at a single frequency it pulled a point
+down by as much as 1.7 dB.
+
+### Speed
+
+Measured in Pyodide, one 65 s sweep: 0.70 s before this work, 0.58 s after. Overlapping
+alone, with every band still walking the whole sweep, took 2.9 s. Walking only each band's
+part brought that to about 1.05 s, and transforming the windows many at a time to under
+what it was before. A view of the whole sweep at once is refused in the browser, where
+sizes are 32-bit; the view is taken block by block.
+
+### Checking a change
+
+`tests/check_curves.py compare RECORDINGS` runs a set of recordings through the engine and
+lists every point that differs from a saved set of curves (`--over 0.05` to judge by a
+line on the plotted response). With `WINDOWS_PER_LENGTH` set to 1, `band_stretch` made to
+return the whole sweep and `drop_outlier_windows` made to return its rows untouched, the
+engine gives the curves of the analysis before this work, to the last digit.
