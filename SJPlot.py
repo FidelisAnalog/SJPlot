@@ -38,7 +38,9 @@ A sweep is one stretch of audio that holds one sweep:
      "channel":   "L", "R", or None when nothing in the file says which,
      "number":    its place among the file's sweeps, in time order, from 1,
      "start_time", "end_time":              where in the file it was found, in seconds,
-     "first_frequency", "last_frequency":   the tone's frequency at its start and at its end, Hz}
+     "first_frequency", "last_frequency":   the tone's frequency at its start and at its end, Hz,
+     "track":     where the tone is along the sweep, as the finder read it: (times in seconds
+                  from the sweep's first sample, frequencies in Hz)}
 
 A curve is its own list of frequencies and its levels:
 
@@ -64,6 +66,7 @@ Its curves are as analyzed: before smoothing and before normalizing.
 from scipy.signal import sosfiltfilt, iirfilter, lfilter, resample, hilbert, butter
 from scipy.ndimage import uniform_filter1d, median_filter
 from scipy.io.wavfile import read
+from numpy.lib.stride_tricks import sliding_window_view, as_strided
 from itertools import chain
 from datetime import datetime
 import numpy as np
@@ -612,13 +615,17 @@ def find_sweeps(audio, Fs):
     Out: a list, one item per sweep, channel by channel and in time order within a channel:
          {"channel": which of the file's channels carries it (0 or 1),
           "start", "end": its first sample, and the sample after its last,
-          "first_frequency", "last_frequency": the tone's frequency at its start and end, Hz}
+          "first_frequency", "last_frequency": the tone's frequency at its start and end, Hz,
+          "track": where the tone is along the sweep: (times in seconds from its first sample,
+                   frequencies in Hz). Its first and last points are the sweep's two ends;
+                   between them, one reading per frame of the stretch the sweep was found by.}
          A sweep heard faintly in the other channel is that channel's crosstalk and is not
          in the list.
     """
     if audio.ndim == 1:
         audio = audio[:, None]
     frequency, margin = _track(audio, Fs)
+    N = int(TRACK_FRAME_S*Fs)
 
     sweeps = []
     for c in range(audio.shape[1]):
@@ -639,8 +646,16 @@ def find_sweeps(audio, Fs):
             end = _place_edge(channel, Fs, a, b, lost_at, last_frequency, False)
             end_sample = len(channel) if lost_at is None else int(end*Fs)
 
+            # Where the tone is along the sweep, for the analysis: the readings of the stretch's
+            # own frames, each at its frame's middle, between the sweep's two ends.
+            middles = (np.arange(first, last + 1) + 0.5)*N
+            inside = (middles > start_sample) & (middles < end_sample)
+            times = np.concatenate(([0.0], (middles[inside] - start_sample)/Fs, [(end_sample - start_sample)/Fs]))
+            frequencies = np.concatenate(([first_frequency], smoothed[first:last + 1][inside], [last_frequency]))
+
             sweeps.append({"channel": c, "start": start_sample, "end": end_sample,
-                           "first_frequency": float(first_frequency), "last_frequency": float(last_frequency)})
+                           "first_frequency": float(first_frequency), "last_frequency": float(last_frequency),
+                           "track": (times, frequencies)})
     return sweeps
 
 
@@ -679,6 +694,7 @@ def extract_sweeps(audio, Fs):
             "end_time": b/Fs,
             "first_frequency": sweep["first_frequency"],
             "last_frequency": sweep["last_frequency"],
+            "track": sweep["track"],
         })
 
     if [sweep["channel"] for sweep in sweeps] == ["R", "L"]:
@@ -703,6 +719,31 @@ BANDS = (
     {"first": 1000, "last": 50000, "step": 100, "offset": 0},
 )
 
+# For one band, in order:
+#   band_stretch          the part of the sweep in which the tone is in the band; only that is walked
+#   measure_windows       every window of that part, measured; nothing left out, nothing averaged
+#   drop_outlier_windows  the windows that are not the sweep are taken out
+#   average_by_frequency  the windows that landed on each frequency are averaged
+
+# The window is tapered: its middle quarter carries 79% of its weight. Placed back-to-back,
+# windows would look hard at a quarter of the audio and barely at the rest, and a point's
+# value would depend on where the cut happened to start. So the windows overlap: a new one
+# starts every 1/WINDOWS_PER_LENGTH of a window length. At 4 every part of the audio is
+# weighed alike, to within 6%.
+WINDOWS_PER_LENGTH = 4
+SAMPLES_AT_ONCE = 1 << 20       # windows are transformed this many samples at a time
+
+# A band's part of the sweep runs from where the tone is this much below the band's first
+# frequency to where it is this much above its last, and this long beyond at each end.
+STRETCH_WIDER = 1.25
+STRETCH_MARGIN_S = 0.5
+
+ORDER_LENGTHS = 10              # where the sweep is, at a window, is read from this many window lengths before it and after it
+ORDER_STEPS = 2                 # a window may lie this many frequency steps outside what those read
+LEVEL_LENGTHS = 5               # a window's level is compared with the windows within this many window lengths either side
+LEVEL_FLOOR_DB = 0.5            # it is off level when it is further from their median than this,
+LEVEL_TIMES = 4                 # and further than this many times their own scatter
+
 TOO_FEW_POINTS = ("This file does not look like a sweep: "
                   "the analysis found too few frequency points to draw a curve.")
 
@@ -715,14 +756,47 @@ def ft_window(n):
     return w
 
 
-def measure_windows(sweep, Fs, step):
+def band_stretch(sweep, band, Fs):
     """
-    Walk a sweep in back-to-back windows and measure each one.
+    The part of a sweep in which the tone is in one band, with room to spare, from where the
+    finder read the tone to be (the sweep's track). Only that part is walked for the band.
 
-    A window is Fs / step samples long. For each: its strongest line, that line's level,
-    the other channel's level at the same line, and the levels of the 2nd and 3rd harmonics
-    (the strongest line within two of twice, and of three times, the strongest line).
+    A reading that strays into the band from elsewhere can only make the part longer.
+
+    Out: (first sample, last sample) of the sweep, or None when the tone is never in the band.
+    """
+    times, frequencies = sweep["track"]
+    inside = (frequencies >= band["first"]/STRETCH_WIDER) & (frequencies <= band["last"]*STRETCH_WIDER)
+    if not inside.any():
+        return None
+    return (max(0, int((times[inside].min() - STRETCH_MARGIN_S)*Fs)),
+            min(len(sweep["signal"]), int((times[inside].max() + STRETCH_MARGIN_S)*Fs)))
+
+
+def _windows_as_rows(samples, first, count, F, hop):
+    """
+    `count` windows of F samples each, the first from sample `first` and each next one `hop`
+    samples later, as the rows of a table. The table is a view of the samples: nothing is copied.
+    The caller sees to it that the last window ends inside the samples.
+    """
+    stride = samples.strides[0]
+    return as_strided(samples[first:], shape=(count, F), strides=(hop*stride, stride), writeable=False)
+
+
+def measure_windows(sweep, Fs, step, first=0, last=None):
+    """
+    Walk a sweep, or the part of it from sample `first` to sample `last`, in overlapping
+    windows and measure each one.
+
+    A window is Fs / step samples long, and a new one starts every 1/WINDOWS_PER_LENGTH of
+    that. Window starts are counted from the sweep's own first sample, so the same windows
+    come out whatever part is asked for. For each window: its strongest line, that line's
+    level, the other channel's level at the same line, and the levels of the 2nd and 3rd
+    harmonics (the strongest line within two of twice, and of three times, the strongest line).
     Nothing is left out and nothing is averaged here.
+
+    The windows are transformed many at a time. Each window's numbers are the same as when
+    it is transformed alone.
 
     In:  sweep - see the top of this file. Fs - its rate. step - the band's step, Hz.
     Out: one row per window, in time order, as columns of equal length:
@@ -733,39 +807,134 @@ def measure_windows(sweep, Fs, step):
          that lies beyond the spectrum's top.
     """
     F = int(Fs/step)
+    hop = F//WINDOWS_PER_LENGTH
     win = ft_window(F)
     signal, crosstalk = sweep["signal"], sweep["crosstalk"]
+    last = signal.shape[0] if last is None else last
 
-    rows = {"start": [], "line": [], "response": [], "crosstalk": [], "h2": [], "h3": []}
+    starts = np.arange((first//hop)*hop, last - F, hop, dtype=np.int64)
+    line = np.zeros(len(starts), dtype=np.int64)
+    levels = {name: np.full(len(starts), np.nan) for name in CURVE_NAMES}
+    if len(starts) == 0:
+        return {"start": starts, "line": line, **levels}
 
-    for x in range(0, signal.shape[0] - F,F):
+    at_once = max(1, SAMPLES_AT_ONCE//F)
+    for a in range(0, len(starts), at_once):
+        b = min(len(starts), a + at_once)
+        row = np.arange(b - a)
 
-        y0 = abs(np.fft.rfft(signal[x:x + F] * win))
-        f0 = np.argmax(y0) #use largest bin
+        y0 = abs(np.fft.rfft(_windows_as_rows(signal, starts[a], b - a, F, hop) * win, axis=1))
+        f0 = np.argmax(y0, axis=1) #use largest bin
+        line[a:b] = f0
+        levels["response"][a:b] = y0[row, f0]
 
         # f0 >= 1: at line 0 there is nothing below to search.
-        amp2h = amp3h = ampx = np.nan
-        if 2*f0<F/2-2 and f0 >= 1:
-            f2 = np.argmax(y0[(2*f0)-2:(2*f0)+2])
-            amp2h = y0[2*f0-2+f2]
-        if 3*f0<F/2-2 and f0 >= 1:
-            f3 = np.argmax(y0[(3*f0)-2:(3*f0)+2])
-            amp3h = y0[3*f0-2+f3]
+        for name, times in (("h2", 2), ("h3", 3)):
+            reachable = (times*f0 < F/2 - 2) & (f0 >= 1)
+            near = np.where(reachable, times*f0 - 2, 0)[:, None] + np.arange(4)[None, :]
+            levels[name][a:b] = np.where(reachable, y0[row[:, None], near].max(axis=1), np.nan)
 
         if crosstalk is not None: # Process second channel if stereo
-            y1 = abs(np.fft.rfft(crosstalk[x:x + F] * win))
-            ampx = y1[f0]
+            y1 = abs(np.fft.rfft(_windows_as_rows(crosstalk, starts[a], b - a, F, hop) * win, axis=1))
+            levels["crosstalk"][a:b] = y1[row, f0]
 
-        rows["start"].append(x)
-        rows["line"].append(f0)
-        rows["response"].append(y0[f0])
-        rows["crosstalk"].append(ampx)
-        rows["h2"].append(amp2h)
-        rows["h3"].append(amp3h)
+    return {"start": starts, "line": line, **levels}
 
-    return {"start": np.array(rows["start"], dtype=np.int64),
-            "line": np.array(rows["line"], dtype=np.int64),
-            **{name: np.array(rows[name], dtype=float) for name in CURVE_NAMES}}
+
+def _medians_before_and_after(values, count):
+    """
+    For each row: the median of the `count` values before it, and of the `count` after it.
+    Fewer near the two ends; nan where there are none.
+    """
+    n = len(values)
+    before, after = np.full(n, np.nan), np.full(n, np.nan)
+    values = values.astype(float)
+    if n > count:
+        middle = np.median(sliding_window_view(values, count), axis=1)   # middle[j]: of values[j:j + count]
+        before[count:] = middle[:n - count]
+        after[:n - count] = middle[1:]
+    for i in range(1, min(count, n)):
+        before[i] = np.median(values[:i])
+        after[n - 1 - i] = np.median(values[n - i:])
+    return before, after
+
+
+def on_the_sweep(rows):
+    """
+    True for each window that is where the sweep is.
+
+    Where the sweep is, at a window, is read from the windows around it in time: the median
+    strongest line of the ORDER_LENGTHS window lengths before it, and of those after it. A
+    window is on the sweep when its own strongest line lies between those two, give or take
+    ORDER_STEPS. Nothing is assumed about how fast the sweep moves or which way. The sweep's
+    very first window has nothing before it and its last nothing after it: on that side
+    there is no limit.
+
+    A tick while the sweep is elsewhere fails this: it is filed at whatever frequency it peaks at.
+    """
+    before, after = _medians_before_and_after(rows["line"], ORDER_LENGTHS*WINDOWS_PER_LENGTH)
+    low = np.fmin(before, after) - ORDER_STEPS
+    high = np.fmax(before, after) + ORDER_STEPS
+    low[np.isnan(before)] = -np.inf
+    high[np.isnan(after)] = np.inf
+    return (rows["line"] >= low) & (rows["line"] <= high)
+
+
+def level_against_neighbors(rows, use):
+    """
+    For the windows marked `use`: how far each one's level is from the median level of the
+    windows within LEVEL_LENGTHS window lengths either side of it, in dB, and those
+    neighbors' own scatter about that median, in dB (1.4826 times their median distance
+    from it, which for ordinary scatter is its standard deviation).
+
+    Out: two columns as long as the rows; nan for the windows not marked.
+    """
+    off = np.full(len(rows["line"]), np.nan)
+    scatter = np.full(len(rows["line"]), np.nan)
+    db = 20*np.log10(rows["response"][use])
+    if len(db) == 0:
+        return off, scatter
+    count = LEVEL_LENGTHS*WINDOWS_PER_LENGTH
+    padded = np.concatenate([np.full(count, np.nan), db, np.full(count, np.nan)])
+    neighbors = sliding_window_view(padded, 2*count + 1)
+    with np.errstate(all="ignore"):
+        middle = np.nanmedian(neighbors, axis=1)
+        off[use] = db - middle
+        scatter[use] = 1.4826*np.nanmedian(abs(neighbors - middle[:, None]), axis=1)
+    return off, scatter
+
+
+def drop_outlier_windows(rows, band, sweep):
+    """
+    Take out of one band's rows the windows that are not the sweep. Three rules, in order:
+
+    1. A window filed more than one frequency step outside the sweep's own first to last
+       frequency. (The finder reads those two a few cycles inside the sweep, so the true
+       ends lie slightly beyond them.)
+    2. A window that is not where the sweep is (on_the_sweep).
+    3. A window whose level is off: further from its neighbors in time than LEVEL_FLOOR_DB,
+       and further than LEVEL_TIMES their own scatter (level_against_neighbors). A dropout
+       or a tick while the sweep is at that frequency fails this; a cartridge's response
+       does not change like that from one window to the next. The second test keeps the
+       rule quiet where a sweep sinks into noise and every window scatters.
+
+    A window that is dropped is dropped from all four curves.
+
+    In:  rows - from measure_windows, at the band's step. band - one of BANDS. sweep - the sweep.
+    Out: rows, the same columns, with those windows gone.
+    """
+    step = band["step"]
+    lowest, highest = sorted((sweep["first_frequency"], sweep["last_frequency"]))
+    frequency = rows["line"]*step
+    keep = (frequency >= lowest - step) & (frequency <= highest + step)
+
+    keep &= on_the_sweep(rows)
+
+    off, scatter = level_against_neighbors(rows, keep)
+    with np.errstate(invalid="ignore"):
+        keep &= ~((abs(off) > LEVEL_FLOOR_DB) & (abs(off) > LEVEL_TIMES*scatter))
+
+    return {name: column[keep] for name, column in rows.items()}
 
 
 def bin_and_average(f, a, minf, maxf, fstep):
@@ -822,7 +991,11 @@ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
 
     curves = {name: ([], []) for name in CURVE_NAMES}
     for band in BANDS:
-        rows = measure_windows(sweep, Fs, band["step"])
+        stretch = band_stretch(sweep, band, Fs)
+        if stretch is None:
+            continue
+        rows = measure_windows(sweep, Fs, band["step"], *stretch)
+        rows = drop_outlier_windows(rows, band, sweep)
         for name, (f, a) in average_by_frequency(rows, band).items():
             curves[name][0].extend(f)
             curves[name][1].extend(a)
