@@ -162,7 +162,9 @@ when a plot asks for `end_f: "record"`.
 
 ## Stage 3: Finding the sweeps
 
-**Functions:** `find_sweeps(audio, Fs)`, then `extract_sweeps(audio, Fs)`
+**Functions:** `find_sweeps(audio, Fs, sample_rate)`, then `extract_sweeps(audio, Fs, sample_rate)`
+
+`sample_rate` is the file's own rate, before any resampling. Left out, it is `Fs`.
 
 A sweep is one tone whose frequency glides steadily one way. Nothing here uses the record,
 and nothing is assumed about where a sweep is in the file, what comes before it, or how long
@@ -223,9 +225,13 @@ frames sized to the tone:
   (8 steps running).
 - The scan ends when the tone has not been seen for 0.3 s (`SCAN_LOST_S`) or 3 frames
   (`SCAN_LOST_FRAMES`), whichever is longer, or at the file's edge.
+- Along the way it notes the first frame in which the tone is seen within 3.5 lines
+  (`SCAN_TOP_LINES`; 350 Hz with 10 ms frames) of half the file's own sample rate. Section
+  3.5 uses that.
 
-Out: the last frame the tone was seen in, the tone's frequency there, and where it was first
-missed.
+Out: the last frame the tone was seen in, the tone's frequency there, where it was first
+missed, and the middle of the frame noted above with the tone's frequency there, if there
+was one.
 
 ### 3.4 The edge itself: `_place_edge`
 
@@ -249,7 +255,28 @@ Inside that last frame, the edge is placed from the level in the tone's own band
 
 A sweep that reaches the file's edge takes the file's own first or last sample.
 
-### 3.5 What a sweep carries: `extract_sweeps`
+### 3.5 Nothing folded: where the tone comes to half the file's sample rate
+
+A file holds nothing above half its own sample rate. A tone that sweeps past that is
+recorded folded: mirrored back down, at frequencies it is not at. The scan of 3.3 follows the
+mirrored tone, because it is still a tone that carries on from frame to frame.
+
+So after an edge is placed as in 3.4, `find_sweeps` looks at the frame the scan noted, the
+first in which the tone was within 350 Hz of half the file's own rate:
+
+- A sweep's end is put at the middle of that frame if it would otherwise be later.
+- A sweep's start (a downward sweep) is put there if it would otherwise be earlier.
+- `last_frequency`, or `first_frequency`, is then the tone's frequency in that frame.
+
+An edge is never moved outward by this. The rate is the file's own: a 48 kHz file is cut just
+under 24 kHz though it is analyzed at 96 kHz. With no frame noted, nothing changes; a 192 kHz
+file of a 50 kHz sweep is such a case.
+
+The 350 Hz keeps the top points clean. Right at the limit they read wrong: on made-up sweeps
+of known level with the folded part at full strength, by up to 0.45 dB with a 150 Hz margin
+and within 0.01 dB with 350 Hz.
+
+### 3.6 What a sweep carries: `extract_sweeps`
 
 Each sweep found is cut out as a copy:
 
@@ -489,5 +516,8 @@ step is most of the time.
   narrower than an octave, is not found.
 - **A jump in frequency in the middle of a sweep ends it there.** The finder follows a tone
   that carries on from one moment to the next.
+- **A sweep is taken to 350 Hz below half the file's own sample rate, and no further.** Past
+  half the rate a file holds the tone folded, at frequencies it is not at. A 50 kHz sweep in
+  a 96 kHz file is plotted to about 47.6 kHz; in a 192 kHz file, whole.
 - **Left and right are named only when a file holds more than one sweep.** Nothing in a file
   with a single sweep says which it is.

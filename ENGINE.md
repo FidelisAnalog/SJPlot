@@ -59,8 +59,9 @@ Every file takes one path, and no setting chooses another:
    96 kHz, then applies the RIAA filters and the record's own filter, on the whole file.
    The filters exist for 96 kHz only, so a file above 96 kHz can be run only with no RIAA
    filter and no record filter; asking for one stops with an error.
-3. `extract_sweeps(audio, rate)` finds the sweeps and cuts them out. See "How the sweeps
-   are found".
+3. `extract_sweeps(audio, rate, sample_rate)` finds the sweeps and cuts them out.
+   `sample_rate` is the file's own rate, before any resampling. See "How the sweeps are
+   found".
 4. `analyze_sweep(sweep, rate, file_settings, sample_rate)` turns each sweep into one
    measurement. See "How a sweep is analyzed".
 
@@ -221,7 +222,8 @@ A file that is not a WAV file fails in `read_wav` with whatever scipy's reader s
 
 ## How the sweeps are found
 
-`find_sweeps(audio, rate)` finds the sweeps; `extract_sweeps` cuts them out and names them.
+`find_sweeps(audio, rate, sample_rate)` finds the sweeps; `extract_sweeps` cuts them out and
+names them. `sample_rate` is the file's own rate, before any resampling; left out, it is `rate`.
 No record is named and nothing is assumed about the layout: not where in the file a sweep
 is, what comes before it, where it starts or ends, or how long it is.
 
@@ -255,6 +257,35 @@ The parts, in the order they run:
 A stretch that is more than 6 dB weaker than the other channel at its tone is that channel's
 sweep heard faintly here: it is the other channel's crosstalk and is not a sweep of its own.
 
+**Nothing folded is taken.** A file holds nothing above half its own sample rate. A record
+that sweeps to 50 kHz, recorded at 96 kHz, has its tone recorded up to 48 kHz and then
+folded: mirrored back down, at frequencies the tone is not at. The scan follows that
+mirrored tone, because it is still a tone that carries on. So `_scan_outward` also notes the
+first frame in which the tone is seen within 3.5 of its spectrum lines (350 Hz) of half the
+file's own sample rate, and `find_sweeps` puts the sweep's end no later than the middle of
+that frame, and the start of a downward sweep no earlier. The edge is otherwise found as for
+any sweep, and this never moves it outward. The rate is the file's own, before resampling:
+a 48 kHz file is cut just under 24 kHz though it is analyzed at 96 kHz, and a 192 kHz file
+holds a 50 kHz sweep whole. A sweep that stops exactly at half the rate loses its top 350 Hz
+the same way.
+
+The 350 Hz is there because the top points read wrong right at the limit. On made-up sweeps
+of known level, sampled with no filter so that the folded part is at full strength: with
+150 Hz the top two points were off by up to 0.45 dB on a 44.1 kHz file, 0.19 dB on a 48 kHz
+file and 0.05 dB on a 96 kHz file; with 350 Hz every point was within 0.01 dB of the rest of
+the curve.
+
+Before this, the sweep's end frequency was read off the folded tone, and the analysis
+dropped every window above it, real or folded. On the two full recordings in which the tone
+passes 48 kHz (the XG-7002 and the STR 120, at 96 kHz): the XG-7002's response stopped at
+46,600 Hz, its real readings from 46,700 Hz up thrown out; and on the STR 120 folded windows
+were averaged into points from 47,000 to 47,700 Hz, where one point read 6.9 dB low and the
+same sweep, cut out of the recording a few milliseconds differently, read 6.9 dB
+differently. Now all four sweeps end at 47,600 Hz. No point below 46,700 Hz changed as
+analyzed, and the other 104 files of the check set came out identical. On these recordings
+the TRS-1005's sweep stops near 46.8 kHz and the QR 2010's near 45 kHz, so neither reaches
+48 kHz.
+
 `extract_sweeps` then gives each sweep its audio: the channel that carries it as its signal
 and, in a stereo file, the other channel over the same stretch as its crosstalk. Left and
 right are named, by which channel carries the sweep, only when the file holds more than one
@@ -266,8 +297,8 @@ Each sweep also carries `track`, where the tone is along the sweep as the finder
 which the analysis uses to walk each band only where the tone is in it.
 
 The numbers above are the constants at the top of the engine's section "Finding the sweeps"
-(`TRACK_FRAME_S`, `TRACK_LINK_OCTAVES`, `SWEEP_MIN_S`, `SCAN_CYCLES`, `EDGE_STEP_DB`,
-`CROSSTALK_MARGIN_DB` and the rest), each with a line saying what it is.
+(`TRACK_FRAME_S`, `TRACK_LINK_OCTAVES`, `SWEEP_MIN_S`, `SCAN_CYCLES`, `SCAN_TOP_LINES`,
+`EDGE_STEP_DB`, `CROSSTALK_MARGIN_DB` and the rest), each with a line saying what it is.
 
 ## How a sweep is analyzed
 

@@ -12,7 +12,7 @@ The steps for one file, in order:
 
     read_wav(source)                                     -> audio, rate
     resample_and_equalize(audio, rate, file_settings)    -> audio, rate
-    extract_sweeps(audio, rate)                          -> sweeps, found by find_sweeps
+    extract_sweeps(audio, rate, the file's own rate)     -> sweeps, found by find_sweeps
     analyze_sweep(sweep, rate, file_settings)            -> one measurement
 
 Every file takes that one path. No setting chooses another.
@@ -351,6 +351,10 @@ def resample_and_equalize(audio, Fs, file_settings=None):
 # in the cartridge's response cannot end a sweep. Nothing here knows the record, or assumes
 # where in the file a sweep is, what comes before it, where it starts or ends, or how long it is.
 #
+# A file holds nothing above half its own sample rate. A sweep that goes past that is recorded
+# folded: the tone mirrored back down, at frequencies it is not at. So a sweep is taken no
+# further than where its tone comes within SCAN_TOP_LINES of half the file's own sample rate.
+#
 # The parts, in the order they run:
 #   _track          Once per frame: the strongest tone in each channel, and how much stronger
 #                   that channel is than the other at that tone.
@@ -360,7 +364,8 @@ def resample_and_equalize(audio, Fs, file_settings=None):
 #                   as long as the strongest thing in the frame is where the tone should be.
 #   _place_edge     Place the start or the end inside the last frame the tone was seen in.
 #   find_sweeps     Those four, for every channel; a stretch that is the other channel's
-#                   sweep heard faintly in this one is dropped.
+#                   sweep heard faintly in this one is dropped. An edge is put no further out
+#                   than where the tone comes to half the file's own sample rate.
 
 TRACK_FRAME_S = 0.050              # the track has one reading per frame of this length
 TRACK_FRAMES_AT_ONCE = 400         # how many frames are transformed in one go
@@ -386,6 +391,7 @@ SCAN_LINES_OFF = 1.5               # the tone is "seen" within this many spectru
 SCAN_DRIFT_ALLOWED = 0.25          # plus this share of how far it should have moved since it was last seen
 SCAN_LOST_S = 0.3                  # the tone is gone for good when it has not been seen for this long,
 SCAN_LOST_FRAMES = 3               # or for this many frames, whichever is longer
+SCAN_TOP_LINES = 3.5               # the tone is at the top of what the file can hold when it is seen within this many spectrum lines of half the file's own sample rate
 
 EDGE_REACH_S = 0.4                 # the level is looked at this far each side of the last frame
 EDGE_APART_S = 0.1                 # "inside" and "outside" are read from this far away from that frame, over twice this
@@ -498,7 +504,7 @@ def _stretches(frequency):
     return sorted(stretches), smoothed, slope
 
 
-def _scan_outward(channel, Fs, time, frequency, direction, rate):
+def _scan_outward(channel, Fs, time, frequency, direction, rate, top):
     """
     Step outward from `time`, where the tone is at `frequency` and moving at `rate` octaves
     per second, for as long as the strongest thing in each frame is where the tone should be
@@ -507,17 +513,27 @@ def _scan_outward(channel, Fs, time, frequency, direction, rate):
     track is not enough to say it has returned, because noise lands there by chance now and
     then: it has to stay there for a whole frame's length.
 
+    A file holds nothing above half its own sample rate. A tone that sweeps past that is
+    recorded mirrored back down, and the scan follows it there, because it is still a tone that
+    carries on. So the scan also notes the first frame in which the tone is seen at the top of
+    what the file can hold: within SCAN_TOP_LINES of `top`. What comes after that frame is the
+    tone mirrored, or soon will be, and find_sweeps takes the sweep no further.
+
     In:  channel - one channel's samples. time - seconds. direction - 1 to step later, -1 earlier.
+         top - half the file's own sample rate, Hz.
     Out: first, last - the last frame the tone was seen in, in samples;
          lost_at - the near edge of the first frame after it in which it was not seen,
                    in samples, or None when the scan reached the file's edge still seeing it;
-         frequency - the tone's frequency in that last frame, Hz.
+         frequency - the tone's frequency in that last frame, Hz;
+         at_top - (the middle of the first frame in which the tone was seen at the top, in
+                   samples; the tone's frequency there, Hz), or None when it never was.
     """
     position = int(time*Fs)
     seen = None
     lost_at = None
     lost = 0
     run = 0
+    at_top = None
     seen_frequency = frequency
     seen_time = time
     while True:
@@ -526,8 +542,8 @@ def _scan_outward(channel, Fs, time, frequency, direction, rate):
         a, b = (position, position + N) if direction > 0 else (position - N, position)
         if a < 0 or b > len(channel):
             if seen:
-                return seen[0], seen[1], None, seen_frequency
-            return max(a, 0), min(b, len(channel)), None, seen_frequency
+                return seen[0], seen[1], None, seen_frequency, at_top
+            return max(a, 0), min(b, len(channel)), None, seen_frequency, at_top
         center = 0.5*(a + b)/Fs
         expected = seen_frequency*2.0**(rate*(center - seen_time))
         spectrum = np.abs(np.fft.rfft(channel[a:b]*np.hanning(N)))[None, :]
@@ -541,6 +557,8 @@ def _scan_outward(channel, Fs, time, frequency, direction, rate):
             seen = (a, b)
             lost = 0
             lost_at = None
+            if at_top is None and found >= top - SCAN_TOP_LINES*Fs/N:
+                at_top = ((a + b)//2, found)
         else:
             if lost == 0:
                 lost_at = a if direction > 0 else b
@@ -548,7 +566,7 @@ def _scan_outward(channel, Fs, time, frequency, direction, rate):
             if seen is None:
                 seen = (a, b)
             if lost >= max(int(SCAN_LOST_S*Fs), SCAN_LOST_FRAMES*N):
-                return seen[0], seen[1], lost_at, seen_frequency
+                return seen[0], seen[1], lost_at, seen_frequency, at_top
         position += direction*hop
 
 
@@ -632,12 +650,18 @@ def _place_edge(channel, Fs, first, last, lost_at, frequency, start):
     return (A + begin + where[0])/Fs - offset if len(where) else lost_at/Fs
 
 
-def find_sweeps(audio, Fs):
+def find_sweeps(audio, Fs, sample_rate=None):
     """
     Find the sweeps in a file's audio. No record is named and nothing is assumed about the layout.
 
+    A sweep is never taken past the moment its tone comes to half the file's own sample rate:
+    what the file holds beyond that is the tone mirrored back down, at frequencies the tone is
+    not at (_scan_outward). The sweep's edge is found as for any sweep, and is then put no
+    further out than that moment.
+
     In:  audio - the whole file as resample_and_equalize leaves it: samples, or samples by
-         channels. Fs - its rate.
+         channels. Fs - its rate. sample_rate - the file's own rate, before any resampling;
+         Fs when not given.
     Out: a list, one item per sweep, channel by channel and in time order within a channel:
          {"channel": which of the file's channels carries it (0 or 1),
           "start", "end": its first sample, and the sample after its last,
@@ -652,6 +676,7 @@ def find_sweeps(audio, Fs):
         audio = audio[:, None]
     frequency, margin = _track(audio, Fs)
     N = int(TRACK_FRAME_S*Fs)
+    top = 0.5*(sample_rate if sample_rate is not None else Fs)
 
     sweeps = []
     for c in range(audio.shape[1]):
@@ -662,15 +687,21 @@ def find_sweeps(audio, Fs):
                 continue    # the other channel's sweep, heard here
 
             inside = first + SCAN_INSIDE_FRAMES
-            a, b, lost_at, first_frequency = _scan_outward(channel, Fs, (inside + 0.5)*TRACK_FRAME_S, smoothed[inside], -1, slope[inside])
+            a, b, lost_at, first_frequency, at_top = _scan_outward(channel, Fs, (inside + 0.5)*TRACK_FRAME_S, smoothed[inside], -1, slope[inside], top)
             start = _place_edge(channel, Fs, a, b, lost_at, first_frequency, True)
             # A sweep that reaches the file's edge takes the file's own first or last sample.
             start_sample = 0 if lost_at is None else int(start*Fs)
+            # And it starts no earlier than where its tone is at the top of what the file can hold.
+            if at_top is not None and at_top[0] > start_sample:
+                start_sample, first_frequency = at_top
 
             inside = last - SCAN_INSIDE_FRAMES
-            a, b, lost_at, last_frequency = _scan_outward(channel, Fs, (inside + 0.5)*TRACK_FRAME_S, smoothed[inside], +1, slope[inside])
+            a, b, lost_at, last_frequency, at_top = _scan_outward(channel, Fs, (inside + 0.5)*TRACK_FRAME_S, smoothed[inside], +1, slope[inside], top)
             end = _place_edge(channel, Fs, a, b, lost_at, last_frequency, False)
             end_sample = len(channel) if lost_at is None else int(end*Fs)
+            # And it ends no later than where its tone comes to the top of what the file can hold.
+            if at_top is not None and at_top[0] < end_sample:
+                end_sample, last_frequency = at_top
 
             # Where the tone is along the sweep, for the analysis: the readings of the stretch's
             # own frames, each at its frame's middle, between the sweep's two ends.
@@ -685,7 +716,7 @@ def find_sweeps(audio, Fs):
     return sweeps
 
 
-def extract_sweeps(audio, Fs):
+def extract_sweeps(audio, Fs, sample_rate=None):
     """
     Turn a file's audio into its sweeps. Every file comes this way.
 
@@ -695,10 +726,11 @@ def extract_sweeps(audio, Fs):
     A file's left and right are a pair. Sweeps are numbered in time order.
 
     In:  audio, Fs - as resample_and_equalize returns them.
+         sample_rate - the file's own rate, before any resampling; Fs when not given.
     Out: a list of sweeps (see the top of this file), in time order, except that a file's
          one left is put before its one right.
     """
-    found = sorted(find_sweeps(audio, Fs), key=lambda sweep: (sweep["start"], sweep["channel"]))
+    found = sorted(find_sweeps(audio, Fs, sample_rate), key=lambda sweep: (sweep["start"], sweep["channel"]))
     if len(found) == 0:
         raise ValueError("No sweep was found in this file.")
 
@@ -1119,7 +1151,7 @@ def analysis_steps(source, file_settings=None):
     audio, Fs = resample_and_equalize(audio, sample_rate, file_settings)
 
     yield "Finding sweeps"
-    sweeps = extract_sweeps(audio, Fs)
+    sweeps = extract_sweeps(audio, Fs, sample_rate)
     del audio
 
     measurements = []
