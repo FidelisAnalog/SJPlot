@@ -3,8 +3,8 @@
  * the Explorer's analysis workers (analysisWorker.js).
  */
 
-// The version today's sjplot.com/online runs (through PyScript 2025.8.1), with the same numpy,
-// scipy and matplotlib, so the two pages can be compared like for like.
+// The version the old sjplot.com/online page ran (through PyScript 2025.8.1), with the same
+// numpy, scipy and matplotlib, so that the two pages could be compared like for like.
 export const PYODIDE_VERSION = '0.28.1';
 export const PYODIDE_BASE = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
 /** Where the engine is written inside Python's own file system. It is a file that is imported, not text that is run. */
