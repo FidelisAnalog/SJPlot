@@ -202,6 +202,7 @@ RECORDS = {
     "STR120":    {"name": "STR 120",   "with_riaa": (3, True),  "without_riaa": (0, False), "end_f": 50000},
     "STR130":    {"name": "STR 130",   "with_riaa": (0, False), "without_riaa": (3, False), "end_f": 20000},
     "STR170":    {"name": "STR 170",   "with_riaa": (2, False), "without_riaa": (1, False), "end_f": 20000},
+    "CTC-300":   {"name": "CTC-300",   "with_riaa": (2, True),  "without_riaa": (1, False), "end_f": 20000},
     "QR2009":    {"name": "QR 2009",   "with_riaa": (2, True),  "without_riaa": (1, False), "end_f": 20000},
     "QR2010":    {"name": "QR 2010",   "with_riaa": (2, True),  "without_riaa": (1, False), "end_f": 50000},
     "XG7001":    {"name": "XG-7001",   "with_riaa": (3, True),  "without_riaa": (0, False), "end_f": 20000, "signal_filter": normxg7001},

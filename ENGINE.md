@@ -79,15 +79,16 @@ correction if it has one, applied either to the whole file before the sweeps are
 `record_names()` gives the list for a page to show.
 
 The records: `STR100`, `TRS1007`, `TRS1005`, `ORTOFON-FLOKASON`, `STR120`, `STR130`,
-`STR170`, `QR2009`, `QR2010`, `XG7001`, `XG7002`, `XG7005`, `DIN45543`, `SFC-TR100`.
+`STR170`, `CTC-300`, `QR2009`, `QR2010`, `XG7001`, `XG7002`, `XG7005`, `DIN45543`,
+`SFC-TR100`.
 
 A record is not needed to find the sweeps, and a file can be analyzed with none: it then
 gets no correction, and `end_f` cannot be `"record"`. A record's name is matched whatever
 its capitals.
 
 Three records have processing of their own. `STR100`: each curve is corrected by 6.02 dB
-per octave from 40 to 500 Hz, the record's constant-velocity section. `XG7001`: the
-record's own bass filter, on the whole file. `ORTOFON-FLOKASON`: below.
+per octave from 40 to 500 Hz, for the record's constant velocity characteristic. `XG7001`:
+the record's own bass filter, on the whole file. `ORTOFON-FLOKASON`: below.
 
 `ORTOFON-FLOKASON`, shown as "Ortofon (flokason)", is an Ortofon test record whose sweep runs
 from 800 Hz to 20 kHz. It was cut with the compensation running at half speed, so its bass

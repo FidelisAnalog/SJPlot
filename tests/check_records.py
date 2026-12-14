@@ -30,7 +30,7 @@ FILE = "spa/src/config/testRecords.js"
 
 # Records added to the engine after its table took over from the page's:
 # the record -> the record it follows in the list.
-ADDED_SINCE = {"ORTOFON-FLOKASON": "TRS1005"}
+ADDED_SINCE = {"ORTOFON-FLOKASON": "TRS1005", "CTC-300": "STR170"}
 
 
 def page_tables():

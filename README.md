@@ -16,7 +16,7 @@ Earlier versions, up to 18.7.0, were a Python script run from the command line w
 - **The sweeps are found for you**: record the sweep bands in one take and drop the file in. A file that is already cut down to one sweep works too.
 - **Mono or stereo files**: a stereo file gives the crosstalk as well, from the channel that does not carry the sweep.
 - **RIAA processing**: for a recording made with or without a RIAA stage, set by the test record and recording type, or by hand.
-- **Record-specific corrections**: the CBS STR-100's constant-velocity section, the Denon XG-7001's bass equalization, and others, applied by choosing the record.
+- **Record-specific corrections**: the CBS STR-100's constant velocity characteristic, the Denon XG-7001's bass equalization, and others, applied by choosing the record.
 - **Normalization**: choose the frequency set to 0 dB, and whether each channel is leveled on its own or both keep their true difference.
 - **Three plot styles**: dual axis with a zoomed response plot above it, single axis, or dual axis.
 - **Compare many recordings**: the Explorer puts any mix of curves from several files on one plot.
@@ -54,6 +54,7 @@ The [SJPlot thread at AudioScienceReview](https://www.audiosciencereview.com/for
 | STR 120         | CBS Laboratories - Wide Range Pickup Test (500Hz - 50kHz) |
 | STR 130         | CBS Laboratories - RIAA System Response Test (40Hz - 20kHz) |
 | STR 170         | CBS Laboratories - 318-Microsecond Frequency Response Test (40Hz - 20kHz) |
+| CTC-300         | CBS Technology Center - Phonograph Test Record (20Hz - 20kHz) |
 | QR 2009         | Brüel & Kjær - Stereophonic Gliding Frequency Record 20-20 000 Hz |
 | QR 2010         | Brüel & Kjær - Stereo Test Record 5 Hz - 45 kHz |
 | XG-7001         | Denon - Denon Technical Test Record (20Hz - 20kHz) |
@@ -96,6 +97,8 @@ Usual FFT packages aren't the right tool to plot these sweep tracks. There are t
 To solve both issues, SJPlot performs FFTs on sequential time-slices of the signal, taking the highest level at the desired measurement frequency (instantaneous frequency measurement).  Multiple measurements of the same frequency are averaged, and the plot data is thus created.  This method mirrors the behavior of the chart recorders for which these test tracks were intended.
 
 The full description, from how the sweeps are found to how a curve is smoothed and the plots are scaled, is in [ENGINE.md](ENGINE.md).
+
+A stage-by-stage account of the processing, with every filter, window and threshold, is in the [signal processing pipeline analysis](ClaudeAnalysis.md).
 
 ## For Developers
 
