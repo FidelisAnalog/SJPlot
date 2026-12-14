@@ -17,14 +17,14 @@ export const TAB_DEFAULTS = {
   standard: {
     plotInfo: '',
     equipInfo: '',
-    testRecord: 'STR100',
+    testRecord: '', // none saved yet: the first record the engine lists
     recordingType: 'withRIAA',
     plotStyle: 4,
   },
   advanced: {
     plotInfo: '',
     equipInfo: '',
-    testRecord: 'STR100',
+    testRecord: '', // none saved yet: the first record the engine lists
     plotStyle: 4,
     extractSweeps: false,
     normalize: '1000',
@@ -36,7 +36,7 @@ export const TAB_DEFAULTS = {
   },
 };
 
-/** Not kept between visits: the normalise frequency, as today. */
+/** Not kept between visits: the normalize frequency, as today. */
 const NOT_SAVED = ['normalize'];
 
 function read(key) {
@@ -89,7 +89,7 @@ const EXPLORER_KEY = 'sjplot_explorer';
 
 export const DEFAULT_EXPLORER_SETTINGS = {
   kind: 'recording',
-  testRecord: 'STR100',
+  testRecord: '', // none saved yet: the first record the engine lists
   recordingType: 'withRIAA',
   equipInfo: '',
 };

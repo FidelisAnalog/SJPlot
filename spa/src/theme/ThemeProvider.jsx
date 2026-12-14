@@ -6,7 +6,7 @@ import { createScopedCache, EMBED_RESET } from '../embed/scopeStyles.js';
 
 /**
  * Dark only. The look follows Browser ABX, except the buttons and links: those take the site's
- * own colour, $btn-primary-color and $link-color in its Just the Docs scheme
+ * own color, $btn-primary-color and $link-color in its Just the Docs scheme
  * (Documentation/_sass/color_schemes/myhifi-dark.scss).
  */
 const SITE_BUTTON_AND_LINK = '#ff3341';
@@ -49,7 +49,7 @@ export default function ThemeProvider({ children }) {
   return (
     <CacheProvider value={cache}>
       <MuiThemeProvider theme={theme}>
-        {/* The baseline (font, colours, background) goes on a wrapper instead of on <body>. */}
+        {/* The baseline (font, colors, background) goes on a wrapper instead of on <body>. */}
         <ScopedCssBaseline>
           <GlobalStyles styles={EMBED_RESET} />
           {children}

@@ -2,35 +2,57 @@
 SJPlot engine
 
 Measures a phono cartridge's frequency response from a recording of a test record's
-sweep bands. This file is the whole engine: reading the audio, finding the sweeps, the
-analysis, finishing the curves (smoothing, normalising, range), drawing, and CSV.
+sweep bands. This file is the whole engine: the records, reading the audio, finding the
+sweeps, the analysis, trimming, smoothing and normalizing the curves, CSV, and drawing.
 
 It is a library. Importing it runs nothing, and it keeps nothing between calls: every
 function is given all it needs as arguments. How to call it is in ENGINE.md.
 
-The steps, in order:
+The steps for one file, in order:
 
-    read_audio(source, file_settings)          -> audio, rate
-    cut_pieces(audio, rate, file_settings)     -> [(channel, piece), ...]
-    analyse_piece(piece, rate, file_settings)  -> one Result
-    analyse_file(source, file_settings)        -> one or two Results (the three above)
-    finish(result, level, settings)            -> curves ready to draw: cut to the range,
-                                                  then smoothed, then normalised
-    draw_standard(finished, settings)          -> figure (the five standard styles)
-    draw_comparison(items, settings)           -> figure (several curve sets on one plot)
+    read_wav(source)                                     -> audio, rate
+    resample_and_equalize(audio, rate, file_settings)    -> audio, rate
+    extract_sweeps(audio, rate, file_settings)           -> sweeps
+    analyze_sweep(sweep, rate, file_settings)            -> one measurement
 
-Or in one call each: standard_plot(results, settings), comparison_plot(items, settings).
+    analysis_steps(source, file_settings)   those four as one sequence that names each step
+    analyze_file(source, file_settings)     the same sequence run straight through -> measurements
 
-A Result is plain data that can be written as JSON:
+Then, for a plot:
+
+    trim_smooth_normalize(measurements, settings)   -> curves ready to draw: trimmed to the
+                                                       range, then smoothed, then normalized
+    draw_standard(finished, settings)               -> figure (the five standard styles)
+    draw_comparison(items, settings)                -> figure (several curve sets on one plot)
+
+Or in one call each: standard_plot(measurements, settings), comparison_plot(items, settings).
+
+Three shapes are used throughout.
+
+A sweep is one stretch of audio that holds one sweep:
+
+    {"signal":    the samples of the channel that carries the sweep,
+     "crosstalk": the other channel over the same stretch, or None for a mono file,
+     "channel":   "L", "R", or None when nothing in the file says which}
+
+A curve is its own list of frequencies and its levels:
+
+    {"f": [...], "db": [...]}
+
+The four curves of one sweep never share a frequency list: the harmonics stop earlier
+than the response.
+
+A measurement is one sweep's four curves, by name, with what is known about the file.
+It is plain data that can be written as JSON:
 
     {"id": ..., "label": ..., "file_name": ..., "channel": "L" | "R" | None,
      "sample_rate": <the file's own rate>, "test_record": ..., "extracted": True | False,
-     "response":  {"f": [...], "db": [...]},
-     "crosstalk": {"f": [...], "db": [...]},     # empty lists for a mono file
-     "h2":        {"f": [...], "db": [...]},     # 2nd harmonic
-     "h3":        {"f": [...], "db": [...]}}     # 3rd harmonic
+     "response":  a curve,
+     "crosstalk": a curve; empty for a mono file,
+     "h2":        a curve, the 2nd harmonic,
+     "h3":        a curve, the 3rd harmonic}
 
-Its curves are as analysed: before smoothing and before normalising.
+Its curves are as analyzed: before smoothing and before normalizing.
 """
 
 from scipy.signal import sosfiltfilt, iirfilter, lfilter, resample, hilbert, butter
@@ -62,12 +84,14 @@ FILE_DEFAULTS = {
     "label": "",            # shown in a comparison's legend
     "name": "",             # the file's name
     "kind": "recording",    # "recording": find and cut the sweeps. "sweep": the file is already cut
-    "test_record": "",      # used for sweep finding, and switches on the STR100 / XG7001 corrections
+    "test_record": "",      # the record, as the records table names it
+    "recording_type": None, # "with_riaa" or "without_riaa": take the RIAA settings from the record's
+                            # row in the records table. None: use riaa_mode and riaa_inverse as given
     "riaa_mode": 0,         # 0 none, 1 bass, 2 treble, 3 both
     "riaa_inverse": False,  # use the inverse of each RIAA filter
 }
 
-# Settings for finishing and drawing.
+# Settings for trimming, smoothing, normalizing and drawing.
 SETTINGS_DEFAULTS = {
     "plot_info": "Cart / Load / Record",        # title
     "equip_info": "Arm -> Phonostage -> ADC",   # footer, left
@@ -76,9 +100,10 @@ SETTINGS_DEFAULTS = {
     "round_level": 1,                           # decimals in the +/- dB box
     "normalize": 1000,                          # frequency set to 0 dB
     "normalize_mode": "balance",                # "balance", "same_point" or "reference"
-    "reference": 0,                             # for "reference": which result sets the level
+    "reference": 0,                             # for "reference": which measurement sets the level
     "start_f": None,                            # the frequency range of interest; None means all
-    "end_f": None,                              # of it. Curves are cut to it BEFORE smoothing
+    "end_f": None,                              # of it. Curves are trimmed to it BEFORE smoothing.
+                                                # end_f may be "record": the record's own end frequency
     "smoothing": 0.5,                           # the smoothing filter's cutoff; smaller is heavier
     "smoothing_order": 3,                       # the smoothing filter's order
     "override_y_limit_value": None,             # two numbers for the y axis
@@ -95,21 +120,9 @@ def _settings(given, defaults):
     return {**defaults, **(given or {})}
 
 
-def _is_record(file_settings, record):
-    return file_settings["test_record"].casefold() == record.casefold()
-
-
 # ---------------------------------------------------------------------------
-# Small helpers used by the analysis
+# Records. Everything that is particular to a test record is here and nowhere else.
 # ---------------------------------------------------------------------------
-
-def ft_window(n):
-    a0, a1, a2, a3, a4 = 0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368
-    x = np.arange(n)
-    w = (a0 - a1*np.cos(2*np.pi*x/(n-1)) + a2*np.cos(4*np.pi*x/(n-1)) - 
-         a3*np.cos(6*np.pi*x/(n-1)) + a4*np.cos(8*np.pi*x/(n-1)))
-    return w
-
 
 def find_nearest(array, value):
     """Fast version for sorted arrays using binary search."""
@@ -128,16 +141,101 @@ def find_nearest(array, value):
         return idx - 1
 
 
+def normxg7001(signal, Fs):
+    """The XG-7001's own filter, applied to the signal."""
+    b, a = FILTER_COEFFICIENTS[Fs]["xg7001"]
+    return lfilter(b,a,signal,axis=0)
+
+
+def normstr100(f, a):
+    """The STR-100's own correction, applied to a curve's levels: 6.02 dB per octave from 40 to 500 Hz."""
+    fmin = 40
+    fmax = 500
+    slope = -6.02
+    for x in range(find_nearest(f, fmin), (find_nearest(f, fmax))):
+        a[x] = a[x] + 20*np.log10(1*((f[x])/fmax)**((slope/20)/np.log10(2)))
+    return a
+
+
+# One row per record, in the order a page lists them.
+#   name:             the record's name as shown
+#   with_riaa:        the RIAA settings, (mode, inverse), for a recording made through a RIAA stage
+#   without_riaa:     the same for a recording made without one
+#   end_f:            the record's end frequency, Hz
+#   signal_filter:    the record's own processing of the signal, before the sweeps are found
+#   curve_correction: the record's own processing of each curve, after the analysis
+RECORDS = {
+    "STR100":    {"name": "STR 100",   "with_riaa": (3, True),  "without_riaa": (0, False), "end_f": 20000, "curve_correction": normstr100},
+    "TRS1007":   {"name": "TRS-1007",  "with_riaa": (2, True),  "without_riaa": (1, False), "end_f": 20000},
+    "TRS1005":   {"name": "TRS-1005",  "with_riaa": (3, True),  "without_riaa": (0, False), "end_f": 50000},
+    "STR120":    {"name": "STR 120",   "with_riaa": (3, True),  "without_riaa": (0, False), "end_f": 50000},
+    "STR130":    {"name": "STR 130",   "with_riaa": (0, False), "without_riaa": (3, False), "end_f": 20000},
+    "STR170":    {"name": "STR 170",   "with_riaa": (2, False), "without_riaa": (1, False), "end_f": 20000},
+    "QR2009":    {"name": "QR 2009",   "with_riaa": (2, True),  "without_riaa": (1, False), "end_f": 20000},
+    "QR2010":    {"name": "QR 2010",   "with_riaa": (2, True),  "without_riaa": (1, False), "end_f": 50000},
+    "XG7001":    {"name": "XG-7001",   "with_riaa": (3, True),  "without_riaa": (0, False), "end_f": 20000, "signal_filter": normxg7001},
+    "XG7002":    {"name": "XG-7002",   "with_riaa": (2, True),  "without_riaa": (0, False), "end_f": 50000},
+    "XG7005":    {"name": "XG-7005",   "with_riaa": (0, False), "without_riaa": (3, False), "end_f": 20000},
+    "DIN45543":  {"name": "DIN 45543", "with_riaa": (2, True),  "without_riaa": (1, False), "end_f": 20000},
+    "SFC-TR100": {"name": "SFC-TR100", "with_riaa": (2, True),  "without_riaa": (1, False), "end_f": 20000},
+}
+
+RECORDING_TYPES = ("with_riaa", "without_riaa")
+
+
+def record_names():
+    """
+    The records, for a page to list.
+
+    Out: [{"value": the record as file settings name it, "label": its name as shown}, ...]
+    """
+    return [{"value": key, "label": row["name"]} for key, row in RECORDS.items()]
+
+
+def record_of(test_record):
+    """A record's row in the table, or None if the table does not hold it."""
+    return RECORDS.get(str(test_record).upper())
+
+
+def riaa_settings(file_settings):
+    """
+    The RIAA settings for one file: (mode, inverse).
+
+    With a recording type, they come from the record's row. Without one, they are the
+    file's own riaa_mode and riaa_inverse.
+    """
+    recording_type = file_settings["recording_type"]
+    if recording_type is None:
+        return file_settings["riaa_mode"], file_settings["riaa_inverse"]
+    if recording_type not in RECORDING_TYPES:
+        raise ValueError(f"Unknown recording type: {recording_type}")
+    record = record_of(file_settings["test_record"])
+    if record is None:
+        raise ValueError("Invalid test record.")
+    return record[recording_type]
+
+
 # ---------------------------------------------------------------------------
-# Reading the audio
+# Reading and equalizing the audio
 # ---------------------------------------------------------------------------
 
+# Filter coefficients, by sample rate: (b, a) for each filter. A rate with no entry has
+# no filters, so a file at that rate can only be run without them.
+FILTER_COEFFICIENTS = {
+    96000: {
+        "riaa_treble": ([0.1254979638905360, 0.0458786797031512, 0.0018820452752401],
+                        [1, -0.66168391, -0.18158841]),
+        "riaa_bass":   ([0.90861261463964900, -0.52293147388301200, -0.34491369168550900],
+                        [1, -0.60450091, -0.39094593]),
+        "xg7001":      ([1.0080900, -0.9917285, 0],
+                        [1, -0.9998364, 0]),
+    },
+}
+
+
 def riaaiir(sig, Fs, mode, inv):
-    if Fs == 96000:
-        at = [1, -0.66168391, -0.18158841]
-        bt = [0.1254979638905360, 0.0458786797031512, 0.0018820452752401]
-        ars = [1, -0.60450091, -0.39094593]
-        brs = [0.90861261463964900, -0.52293147388301200, -0.34491369168550900]
+    bt, at = FILTER_COEFFICIENTS[Fs]["riaa_treble"]
+    brs, ars = FILTER_COEFFICIENTS[Fs]["riaa_bass"]
     if inv == 1:
         at,bt = bt,at
         ars,brs = brs,ars
@@ -149,14 +247,6 @@ def riaaiir(sig, Fs, mode, inv):
         sig = lfilter(bt,at,sig,axis=0)
         sig = lfilter(brs,ars,sig,axis=0)
     return sig
-
-
-def normxg7001(signal, Fs):
-    if Fs == 96000:
-        b = [1.0080900, -0.9917285, 0]
-        a = [1, -0.9998364, 0]
-        signal = lfilter(b,a,signal,axis=0)
-    return signal
 
 
 def read_wav(source):
@@ -185,20 +275,20 @@ def read_wav(source):
     return audio, Fs
 
 
-def correct_audio(audio, Fs, file_settings=None):
+def resample_and_equalize(audio, Fs, file_settings=None):
     """
-    Resample to 96 kHz if the rate is lower, then apply RIAA and the XG-7001 filter
-    as the file's settings ask. All on the whole file, before any cutting.
+    Resample to 96 kHz if the rate is lower, then apply the RIAA filters and the record's
+    own filter, as the file's settings ask. All on the whole file, before the sweeps are found.
 
     In:  audio, Fs - as read_wav returns them. file_settings - see FILE_DEFAULTS.
     Out: audio, rate.
     """
     file_settings = _settings(file_settings, FILE_DEFAULTS)
-    riaa_mode = file_settings["riaa_mode"]
-    riaa_inverse = file_settings["riaa_inverse"]
-    xg7001 = 1 if _is_record(file_settings, "xg7001") else 0
+    riaa_mode, riaa_inverse = riaa_settings(file_settings)
+    record = record_of(file_settings["test_record"])
+    signal_filter = record.get("signal_filter") if record else None
 
-    if Fs > 96000 and (riaa_mode != 0 or xg7001 == 1):
+    if Fs > 96000 and (riaa_mode != 0 or signal_filter is not None):
         raise ValueError("RIAA and XG-7001 corrections need a file at 96 kHz or below. "
                          f"This file is {Fs / 1000:g} kHz.")
 
@@ -211,21 +301,10 @@ def correct_audio(audio, Fs, file_settings=None):
     if riaa_mode != 0:
         audio = riaaiir(audio, Fs, riaa_mode, riaa_inverse)
 
-    if xg7001 == 1:
-        audio = normxg7001(audio, Fs)
+    if signal_filter is not None:
+        audio = signal_filter(audio, Fs)
 
     return audio, Fs
-
-
-def read_audio(source, file_settings=None):
-    """
-    Read a file and make it ready for cutting: read_wav, then correct_audio.
-
-    In:  source - bytes, path or open file. file_settings - see FILE_DEFAULTS.
-    Out: audio, rate.
-    """
-    audio, Fs = read_wav(source)
-    return correct_audio(audio, Fs, file_settings)
 
 
 # ---------------------------------------------------------------------------
@@ -544,202 +623,288 @@ def ordersignal(signal, Fs):
     return signal, minf, maxf
 
 
-def cut_pieces(audio, Fs, file_settings=None):
+def _sweep(block, channel):
     """
-    Turn a file's audio into the pieces to analyse.
+    A sweep, from a block of samples by channels: the first column carries the sweep and
+    the second, if there is one, is the other channel.
+    """
+    if block.ndim == 1:
+        block = np.expand_dims(block, axis=1)
+    return {"signal": block[:, 0],
+            "crosstalk": block[:, 1] if block.shape[1] > 1 else None,
+            "channel": channel}
 
-    A "recording" gives two pieces, left then right, found by find_sweeps.
-    A "sweep" gives one piece: the file as it is.
-    The first piece is reversed if it sweeps downward.
 
-    In:  audio, Fs - as read_audio returns them. file_settings - see FILE_DEFAULTS.
-    Out: a list of (channel, piece). channel is "L", "R", or None for a "sweep" file.
+def extract_sweeps(audio, Fs, file_settings=None):
+    """
+    Turn a file's audio into its sweeps.
+
+    A "recording" gives two sweeps, left then right, found by find_sweeps.
+    A "sweep" file gives one: the file as it is.
+    The first sweep is turned round if it runs downward.
+
+    In:  audio, Fs - as resample_and_equalize returns them. file_settings - see FILE_DEFAULTS.
+    Out: a list of sweeps (see the top of this file). channel is None for a "sweep" file.
     """
     file_settings = _settings(file_settings, FILE_DEFAULTS)
 
     if file_settings["kind"] == "recording":
         logger.info(f"Extracting sweeps from audio file...")
-        audio, audio_2 = find_sweeps(audio, Fs, file_settings["test_record"])
+        first, second = find_sweeps(audio, Fs, file_settings["test_record"])
     else:
-        audio_2 = None
+        first, second = audio, None
 
-    audio, minf, maxf = ordersignal(audio, Fs)
+    first, minf, maxf = ordersignal(first, Fs)
 
     logger.info(f"Raw sweep from {minf * 100:.0f}Hz to {maxf * 100:.0f}Hz")
 
-    if audio_2 is None:
-        return [(None, audio)]
-    return [("L", audio), ("R", audio_2)]
+    if second is None:
+        return [_sweep(first, None)]
+    return [_sweep(first, "L"), _sweep(second, "R")]
 
 
 # ---------------------------------------------------------------------------
 # The analysis
 # ---------------------------------------------------------------------------
 
-def analyse_piece(signal, Fs, file_settings=None, channel=None, sample_rate=None):
-    """
-    Analyse one piece of audio into its four curves.
+CURVE_NAMES = ("response", "crosstalk", "h2", "h3")
 
-    In:  signal - one piece from cut_pieces. Fs - its rate.
-         file_settings - see FILE_DEFAULTS. channel - "L", "R" or None.
-         sample_rate - the file's own rate, before any resampling, for the Result.
-    Out: one Result (see the top of this file). Its curves carry the STR-100
-         correction when the record is STR100, and nothing after that:
-         no smoothing, no normalising.
+# The analysis goes over a sweep once per band. In each band the windows are 1/step seconds
+# long, so a window's spectrum has one line every `step` Hz, and only windows whose strongest
+# line lies from `first` to `last` are kept. `offset` is taken off the band's levels, in dB,
+# to put the bands at one level: a longer window reads higher.
+BANDS = (
+    {"first": 20,   "last": 45,    "step": 5,   "offset": 26.03},
+    {"first": 50,   "last": 90,    "step": 10,  "offset": 19.995},
+    {"first": 100,  "last": 980,   "step": 20,  "offset": 13.99},
+    {"first": 1000, "last": 50000, "step": 100, "offset": 0},
+)
+
+TOO_FEW_POINTS = ("This file does not look like a sweep: "
+                  "the analysis found too few frequency points to draw a curve.")
+
+
+def ft_window(n):
+    a0, a1, a2, a3, a4 = 0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368
+    x = np.arange(n)
+    w = (a0 - a1*np.cos(2*np.pi*x/(n-1)) + a2*np.cos(4*np.pi*x/(n-1)) - 
+         a3*np.cos(6*np.pi*x/(n-1)) + a4*np.cos(8*np.pi*x/(n-1)))
+    return w
+
+
+def measure_windows(sweep, Fs, step):
+    """
+    Walk a sweep in back-to-back windows and measure each one.
+
+    A window is Fs / step samples long. For each: its strongest line, that line's level,
+    the other channel's level at the same line, and the levels of the 2nd and 3rd harmonics
+    (the strongest line within two of twice, and of three times, the strongest line).
+    Nothing is left out and nothing is averaged here.
+
+    In:  sweep - see the top of this file. Fs - its rate. step - the band's step, Hz.
+    Out: one row per window, in time order, as columns of equal length:
+         {"start": the window's first sample,
+          "line": its strongest line (times step is its frequency in Hz),
+          "response", "crosstalk", "h2", "h3": the four levels, as amplitudes, not dB}
+         A level is nan where there is none: crosstalk for a mono sweep, and a harmonic
+         that lies beyond the spectrum's top.
+    """
+    F = int(Fs/step)
+    win = ft_window(F)
+    signal, crosstalk = sweep["signal"], sweep["crosstalk"]
+
+    rows = {"start": [], "line": [], "response": [], "crosstalk": [], "h2": [], "h3": []}
+
+    for x in range(0, signal.shape[0] - F,F):
+
+        y0 = abs(np.fft.rfft(signal[x:x + F] * win))
+        f0 = np.argmax(y0) #use largest bin
+
+        # f0 >= 1: at line 0 there is nothing below to search.
+        amp2h = amp3h = ampx = np.nan
+        if 2*f0<F/2-2 and f0 >= 1:
+            f2 = np.argmax(y0[(2*f0)-2:(2*f0)+2])
+            amp2h = y0[2*f0-2+f2]
+        if 3*f0<F/2-2 and f0 >= 1:
+            f3 = np.argmax(y0[(3*f0)-2:(3*f0)+2])
+            amp3h = y0[3*f0-2+f3]
+
+        if crosstalk is not None: # Process second channel if stereo
+            y1 = abs(np.fft.rfft(crosstalk[x:x + F] * win))
+            ampx = y1[f0]
+
+        rows["start"].append(x)
+        rows["line"].append(f0)
+        rows["response"].append(y0[f0])
+        rows["crosstalk"].append(ampx)
+        rows["h2"].append(amp2h)
+        rows["h3"].append(amp3h)
+
+    return {"start": np.array(rows["start"], dtype=np.int64),
+            "line": np.array(rows["line"], dtype=np.int64),
+            **{name: np.array(rows[name], dtype=float) for name in CURVE_NAMES}}
+
+
+def bin_and_average(f, a, minf, maxf, fstep):
+    # Ensure inputs are NumPy arrays
+    f, a = np.array(f), np.array(a)
+
+    bins = np.arange(minf, maxf + fstep, fstep)  # Define bin edges
+    indices = np.digitize(f, bins) - 1  # Find the bin index for each frequency
+    f_out, a_out = [], []
+
+    for i, bin_center in enumerate(bins):
+        mask = (indices == i)
+        if np.any(mask):
+            f_out.append(bin_center)
+            a_out.append(20 * np.log10(np.mean(a[mask])))
+
+    return f_out, a_out
+
+
+def average_by_frequency(rows, band):
+    """
+    Turn one band's rows into its four curves.
+
+    Only windows whose strongest line lies inside the band are used. The windows that
+    landed on each frequency are averaged, in time order, and the band's offset taken off.
+    The band's own first and last frequencies count, for the harmonics as for the response.
+
+    In:  rows - from measure_windows, at the band's step. band - one of BANDS.
+    Out: a dict, curve name -> (frequencies, levels in dB)
+    """
+    first, last, step = band["first"], band["last"], band["step"]
+    inside = (rows["line"] >= first/step) & (rows["line"] <= last/step)
+
+    curves = {}
+    for name in CURVE_NAMES:
+        use = inside & ~np.isnan(rows[name])
+        f, a = bin_and_average(rows["line"][use] * step, rows[name][use], first, last, step)
+        curves[name] = (f, [amp - band["offset"] for amp in a])
+    return curves
+
+
+def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
+    """
+    Analyze one sweep into its four curves.
+
+    In:  sweep - one of extract_sweeps's. Fs - its rate.
+         file_settings - see FILE_DEFAULTS.
+         sample_rate - the file's own rate, before any resampling, for the measurement.
+    Out: one measurement (see the top of this file). Its curves carry the record's own
+         correction when it has one (the STR-100's), and nothing after that:
+         no smoothing, no normalizing.
     """
     file_settings = _settings(file_settings, FILE_DEFAULTS)
-    str100 = 1 if _is_record(file_settings, "str100") else 0
 
-    def bin_and_average(f, a, minf, maxf, fstep):
-        # Ensure inputs are NumPy arrays
-        f, a = np.array(f), np.array(a)
+    curves = {name: ([], []) for name in CURVE_NAMES}
+    for band in BANDS:
+        rows = measure_windows(sweep, Fs, band["step"])
+        for name, (f, a) in average_by_frequency(rows, band).items():
+            curves[name][0].extend(f)
+            curves[name][1].extend(a)
 
-        bins = np.arange(minf, maxf + fstep, fstep)  # Define bin edges
-        indices = np.digitize(f, bins) - 1  # Find the bin index for each frequency
-        f_out, a_out = [], []
-        
-        for i, bin_center in enumerate(bins):
-            mask = (indices == i)
-            if np.any(mask):
-                f_out.append(bin_center)
-                a_out.append(20 * np.log10(np.mean(a[mask])))
+    record = record_of(file_settings["test_record"])
+    if record and record.get("curve_correction"):
+        for f, a in curves.values():
+            record["curve_correction"](f, a)
 
-        return f_out, a_out
-
- 
-    def rfft(signal, Fs, minf, maxf, fstep):
-
-        freq, amp, freqx, ampx, freq2h, amp2h, freq3h, amp3h = [], [], [], [], [], [], [], []
-
-        F = int(Fs/fstep)
-        win = ft_window(F)
-
-        if len(signal.shape) == 1: # mono signal
-            signal = np.expand_dims(signal, axis=1)
-            
-        for x in range(0, signal.shape[0] - F,F):
-
-            y0 = abs(np.fft.rfft(signal[x:x + F, 0] * win))
-            f0 = np.argmax(y0) #use largest bin
-            if f0 >=minf/fstep and f0 <=maxf/fstep:
-                freq.append(f0*fstep)
-                amp.append(y0[f0])
-            # The band's own first and last frequencies count, as they do for the response.
-            # (They were left out: "f0 > ... and f0 < ..." where the response has ">=" and "<=",
-            # so no harmonic was ever measured at 20, 45, 50, 90, 100, 980 or 1,000 Hz.)
-            if 2*f0<F/2-2 and f0 >= minf/fstep and f0 <= maxf/fstep:
-                f2 = np.argmax(y0[(2*f0)-2:(2*f0)+2])
-                freq2h.append(f0*fstep)
-                amp2h.append(y0[2*f0-2+f2])
-            if 3*f0<F/2-2 and f0 >= minf/fstep and f0 <= maxf/fstep:
-                f3 = np.argmax(y0[(3*f0)-2:(3*f0)+2])
-                freq3h.append(f0*fstep)
-                amp3h.append(y0[3*f0-2+f3])
-
-            if signal.shape[1] > 1: # Process second channel if stereo
-                y1 = abs(np.fft.rfft(signal[x:x + F, 1] * win))
-                f1 = np.argmax(y1) #use largest bin
-                if f0 >=minf/fstep and f0 <=maxf/fstep: # use primary sweep f range
-                    freqx.append(f0*fstep)
-                    ampx.append(y1[f0])
-            else:
-                ampx = 0  # No secondary channel for mono
-                freqx = 0
-
-        return freq, amp, freqx, ampx, freq2h, amp2h, freq3h, amp3h
-
-
-    def normstr100(f, a):
-        fmin = 40
-        fmax = 500
-        slope = -6.02
-        for x in range(find_nearest(f, fmin), (find_nearest(f, fmax))):
-            a[x] = a[x] + 20*np.log10(1*((f[x])/fmax)**((slope/20)/np.log10(2)))
-        return a
-
-
-    def process_chunk(signal, Fs, fmin, fmax, step, offset):
-            f, a, fx, ax, f2, a2, f3, a3 = rfft(signal, Fs, fmin, fmax, step)
-            
-            f, a = bin_and_average(f, a, fmin, fmax, step)
-            fx, ax = bin_and_average(fx, ax, fmin, fmax, step)
-            f2, a2 = bin_and_average(f2, a2, fmin, fmax, step)
-            f3, a3 = bin_and_average(f3, a3, fmin, fmax, step)
-            
-            a = [amp - offset for amp in a]
-            ax = [amp - offset for amp in ax] if ax else []
-            a2 = [amp - offset for amp in a2]
-            a3 = [amp - offset for amp in a3]
-            return f, a, fx, ax, f2, a2, f3, a3
-            
-
-
-    fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3 = [], [], [], [], [], [], [], []
-    
-    for fmin, fmax, step, offset in [(20,45,5,26.03), (50,90,10,19.995), (100,980,20,13.99), (1000,50000,100,0)]:
-        f, a, fx, ax, f2, a2, f3, a3 = process_chunk(signal, Fs, fmin, fmax, step, offset)
-        fout.extend(f); aout.extend(a); foutx.extend(fx); aoutx.extend(ax)
-        fout2.extend(f2); aout2.extend(a2); fout3.extend(f3); aout3.extend(a3)
-
-
-    if str100 == 1:
-        aout = normstr100(fout, aout)
-        aout2 = normstr100(fout2, aout2)
-        aout3 = normstr100(fout3, aout3)
-        if aoutx:
-            aoutx = normstr100(foutx, aoutx)
-
-    def curve(f, a):
-        return {"f": np.asarray(f).tolist(), "db": np.asarray(a, dtype=float).tolist()}
-
-    result = {
+    measurement = {
         "id": file_settings["id"],
         "label": file_settings["label"],
         "file_name": file_settings["name"],
-        "channel": channel,
+        "channel": sweep["channel"],
         "sample_rate": sample_rate if sample_rate is not None else Fs,
         "test_record": file_settings["test_record"],
         "extracted": file_settings["kind"] == "recording",
-        "response": curve(fout, aout),
-        "crosstalk": curve(foutx, aoutx),
-        "h2": curve(fout2, aout2),
-        "h3": curve(fout3, aout3),
+        **{name: {"f": np.asarray(f).tolist(), "db": np.asarray(a, dtype=float).tolist()}
+           for name, (f, a) in curves.items()},
     }
 
     # A curve too short to smooth means the file is not a sweep. Say so now.
+    fewest = fewest_points_to_smooth(SETTINGS_DEFAULTS)
     for name in CURVE_NAMES:
-        levels = result[name]["db"]
-        if (name != "crosstalk" or len(levels) > 0) and _smooth_curve(levels, SETTINGS_DEFAULTS) is None:
+        count = len(measurement[name]["db"])
+        if (name != "crosstalk" or count > 0) and count < fewest:
             raise ValueError(TOO_FEW_POINTS)
 
-    return result
+    return measurement
 
 
-def analyse_file(source, file_settings=None):
+# ---------------------------------------------------------------------------
+# The steps for one file. Their order is written here and nowhere else.
+# ---------------------------------------------------------------------------
+
+def analysis_steps(source, file_settings=None):
     """
-    Read a file, cut it, and analyse each piece.
+    Read a file, find its sweeps, and analyze each: as a sequence that names each step
+    just before doing it, so that a page can show where the work has got to.
+
+    It is a generator. Each value it gives is a step's name, to show as it is; what it
+    returns at the end is the list of measurements. It lets go of the file's bytes once
+    they are read, and of the whole file's audio once the sweeps are out of it.
 
     In:  source - bytes, path or open file. file_settings - see FILE_DEFAULTS.
-    Out: a list of Results: two (left, then right) for a "recording", one for a "sweep".
+    Out: step names, then (as the generator's return value) a list of measurements:
+         two (left, then right) for a "recording", one for a "sweep".
     """
     file_settings = _settings(file_settings, FILE_DEFAULTS)
+
+    yield "Reading file"
     audio, sample_rate = read_wav(source)
-    audio, Fs = correct_audio(audio, sample_rate, file_settings)
-    pieces = cut_pieces(audio, Fs, file_settings)
-    return [analyse_piece(piece, Fs, file_settings, channel, sample_rate) for channel, piece in pieces]
+    del source
+
+    if sample_rate < 96000:
+        yield "Resampling to 96 kHz"
+    audio, Fs = resample_and_equalize(audio, sample_rate, file_settings)
+
+    if file_settings["kind"] == "recording":
+        yield "Finding sweeps"
+    sweeps = extract_sweeps(audio, Fs, file_settings)
+    del audio
+
+    measurements = []
+    for sweep in sweeps:
+        yield {"L": "Analyzing left", "R": "Analyzing right"}.get(sweep["channel"], "Analyzing")
+        measurements.append(analyze_sweep(sweep, Fs, file_settings, sample_rate))
+    return measurements
+
+
+def analyze_file(source, file_settings=None):
+    """
+    Read a file, find its sweeps, and analyze each: analysis_steps, run straight through.
+
+    In:  source - bytes, path or open file. file_settings - see FILE_DEFAULTS.
+    Out: a list of measurements: two (left, then right) for a "recording", one for a "sweep".
+    """
+    steps = analysis_steps(source, file_settings)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
 
 
 # ---------------------------------------------------------------------------
-# Finishing: smoothing, normalising, range cut
+# Trimming to the range, smoothing, normalizing
 # ---------------------------------------------------------------------------
-
-CURVE_NAMES = ("response", "crosstalk", "h2", "h3")
 
 RANGE_TOO_NARROW = ("The frequency range is too narrow to smooth. Widen the start or end frequency "
                     "so that it holds at least 13 points of the response.")
 
-TOO_FEW_POINTS = ("This file does not look like a sweep: "
-                  "the analysis found too few frequency points to draw a curve.")
+
+def _plot_settings(settings, measurements):
+    """
+    Plot settings as a dict with the defaults filled in, and with an end frequency of
+    "record" replaced by the end frequency of the first measurement's record.
+    """
+    settings = _settings(settings, SETTINGS_DEFAULTS)
+    if settings["end_f"] == "record":
+        record = record_of(measurements[0]["test_record"]) if len(measurements) > 0 else None
+        if record is None:
+            raise ValueError("Invalid test record.")
+        settings = {**settings, "end_f": record["end_f"]}
+    return settings
 
 
 def slice_frequency_range(freq_array, amp_array, start_f=None, end_f=None):
@@ -768,10 +933,10 @@ def hides_below_1k(settings):
     return _settings(settings, SETTINGS_DEFAULTS)["smoothing"] < 0.5
 
 
-def _in_range(result, settings):
+def trim_to_range(measurement, settings):
     """
-    The four curves of one Result, cut to the frequency range of interest. Nothing here
-    is smoothed yet.
+    The four curves of one measurement, trimmed to the frequency range of interest.
+    Nothing here is smoothed yet.
 
     The range is start_f..end_f, each curve cut at the nearest points on its own frequency
     list. When below 1 kHz is hidden, everything below 1 kHz is dropped as well.
@@ -780,7 +945,7 @@ def _in_range(result, settings):
     """
     curves = {}
     for name in CURVE_NAMES:
-        f, a = result[name]["f"], result[name]["db"]
+        f, a = measurement[name]["f"], measurement[name]["db"]
         if hides_below_1k(settings):
             i = int(np.searchsorted(f, 1000))
             f, a = f[i:], a[i:]
@@ -788,142 +953,151 @@ def _in_range(result, settings):
     return curves
 
 
-def _smooth_curve(levels, settings):
+def _smoothing_filter(settings):
+    return iirfilter(settings["smoothing_order"], settings["smoothing"], btype='lowpass', output='sos')  # Low-pass filter
+
+
+def fewest_points_to_smooth(settings):
     """
-    Run the smoothing filter along one curve's levels.
+    The fewest points a curve needs before the smoothing filter can run along it.
+
+    The filter is run forward and back, and pads each end of the curve with a mirror image
+    of the curve itself; the curve has to be longer than that padding. For the usual
+    third-order filter the padding is 12 points, so a curve needs 13.
+    """
+    sos = _smoothing_filter(settings)
+    padding = 3 * (2 * len(sos) + 1 - min((sos[:, 2] == 0).sum(), (sos[:, 5] == 0).sum()))
+    return int(padding) + 1
+
+
+def smooth(levels, settings):
+    """
+    Run the smoothing filter along one curve's levels. This is the one place it is run.
 
     Out: the smoothed levels, or None when the curve has too few points for the filter
-         (12 or fewer, for the usual third-order filter).
+         (see fewest_points_to_smooth).
     """
-    sos = iirfilter(settings["smoothing_order"], settings["smoothing"], btype='lowpass', output='sos')  # Low-pass filter
-    try:
-        return sosfiltfilt(sos, levels)
-    except ValueError:
+    if len(levels) < fewest_points_to_smooth(settings):
         return None
+    return sosfiltfilt(_smoothing_filter(settings), levels)
 
 
-def _smoothed(result, settings):
+def _trim_and_smooth(measurement, settings):
     """
-    The four curves of one Result, cut to the frequency range of interest and then smoothed.
+    The four curves of one measurement, trimmed to the frequency range of interest and
+    then smoothed. Each curve is smoothed once, here.
 
-    The cut comes first, so that only points inside the range are smoothed and a stray
+    The trim comes first, so that only points inside the range are smoothed and a stray
     point outside it cannot shape what is shown. (A click before the sweep, or noise after
     it, is filed by the analysis as a point at whatever frequency it peaks at. Smoothing
-    the whole curve and cutting afterwards let such points pull the curve's ends about.)
+    the whole curve and trimming afterwards let such points pull the curve's ends about.)
 
     A response with too few points inside the range to smooth stops with a plain message.
     Any other curve with too few is left unsmoothed.
 
-    Out: fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3
+    Out: a dict, curve name -> (frequencies, levels)
     """
-    curves = _in_range(result, settings)
-    out = []
-    for name in CURVE_NAMES:
-        f, a = curves[name]
+    curves = {}
+    for name, (f, a) in trim_to_range(measurement, settings).items():
         if len(a) > 0:
-            smooth = _smooth_curve(a, settings)
-            if smooth is None and name == "response":
+            smoothed = smooth(a, settings)
+            if smoothed is None and name == "response":
                 raise ValueError(RANGE_TOO_NARROW)
-            a = smooth if smooth is not None else np.asarray(a, dtype=float)
+            a = smoothed if smoothed is not None else np.asarray(a, dtype=float)
         elif name == "response":
             raise ValueError(RANGE_TOO_NARROW)
-        out.extend([f, a])
-    fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3 = out
-    return fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3
+        curves[name] = (f, a)
+    return curves
 
 
-def response_level(result, settings=None):
+def normalize_level(measurement, settings=None, curves=None):
     """
-    The level normalising subtracts when this result sets it: its smoothed response
-    at the point nearest the normalise frequency.
+    The level normalizing subtracts when this measurement sets it: its smoothed response
+    at the point nearest the normalize frequency.
 
-    When the normalise frequency lies outside the range of interest, the level is read
-    from the whole curve instead, so the curves keep their level against that frequency.
+    When the normalize frequency lies outside the range of interest, the level is read
+    from the whole response instead, so the curves keep their level against that frequency.
 
-    In:  one Result; settings - see SETTINGS_DEFAULTS.
+    In:  one measurement; settings - see SETTINGS_DEFAULTS;
+         curves - the measurement's curves already trimmed and smoothed, if the caller has them.
     Out: a number, in dB.
     """
-    settings = _settings(settings, SETTINGS_DEFAULTS)
+    settings = _plot_settings(settings, [measurement])
     normalize = settings["normalize"]
-    fout, aout = _smoothed(result, settings)[:2]
+    if curves is None:
+        curves = _trim_and_smooth(measurement, settings)
+    fout, aout = curves["response"]
     if not (fout[0] <= normalize <= fout[-1]) and (settings["start_f"] or settings["end_f"]):
         whole = {**settings, "start_f": None, "end_f": None}
-        fout, aout = _smoothed(result, whole)[:2]
+        fout, levels = trim_to_range(measurement, whole)["response"]
+        aout = smooth(levels, whole)
+        if aout is None:
+            raise ValueError(RANGE_TOO_NARROW)
     i = find_nearest(fout, normalize)
     return float(aout[i])
 
 
-def normalising_levels(results, settings=None):
+def normalize_levels(measurements, settings=None, curves=None):
     """
-    The level to subtract from each result, by the normalising mode.
+    The level to subtract from each measurement, by the normalizing mode.
 
     "balance":    a recording's left response sets the level for both of its channels,
                   so the right keeps its level against the left.
     "same_point": each response sets its own level, so every response reads 0 dB.
-    "reference":  one chosen response (settings["reference"], an index into results)
+    "reference":  one chosen response (settings["reference"], an index into measurements)
                   sets the level for all, so all keep their level against it.
 
-    In:  a list of Results; settings - see SETTINGS_DEFAULTS.
-    Out: a list of numbers, one per result.
+    In:  a list of measurements; settings - see SETTINGS_DEFAULTS;
+         curves - each measurement's curves already trimmed and smoothed, if the caller has them.
+    Out: a list of numbers, one per measurement.
     """
-    settings = _settings(settings, SETTINGS_DEFAULTS)
+    settings = _plot_settings(settings, measurements)
     mode = settings["normalize_mode"]
-    own = [response_level(result, settings) for result in results]
+    if curves is None:
+        curves = [None] * len(measurements)
+    own = [normalize_level(measurement, settings, done) for measurement, done in zip(measurements, curves)]
 
     if mode == "same_point":
         return own
     if mode == "reference":
-        return [own[settings["reference"]]] * len(results)
+        return [own[settings["reference"]]] * len(measurements)
     if mode == "balance":
-        left = {result["id"]: level for result, level in zip(results, own) if result["channel"] == "L"}
-        return [left.get(result["id"], level) if result["channel"] == "R" else level
-                for result, level in zip(results, own)]
-    raise ValueError(f"Unknown normalising mode: {mode}")
+        left = {measurement["id"]: level for measurement, level in zip(measurements, own) if measurement["channel"] == "L"}
+        return [left.get(measurement["id"], level) if measurement["channel"] == "R" else level
+                for measurement, level in zip(measurements, own)]
+    raise ValueError(f"Unknown normalizing mode: {mode}")
 
 
-def finish(result, level, settings=None):
+def trim_smooth_normalize(measurements, settings=None):
     """
-    Make one Result's curves ready to draw: cut them to the range, smooth, subtract the level.
+    Make measurements' curves ready to draw: trim them to the range, smooth, subtract the level.
 
-    In:  one Result; level - the number to subtract (see normalising_levels);
-         settings - see SETTINGS_DEFAULTS.
-    Out: the Result with its four curves finished, plus "level".
+    Each curve is trimmed and smoothed once, and that one set is used both to work out the
+    levels and to give the result.
+
+    In:  a list of measurements; settings - see SETTINGS_DEFAULTS.
+    Out: a list in the same order: each measurement with its four curves finished, plus
+         "level", the number that was subtracted.
     """
-    settings = _settings(settings, SETTINGS_DEFAULTS)
+    settings = _plot_settings(settings, measurements)
+    curves = [_trim_and_smooth(measurement, settings) for measurement in measurements]
+    levels = normalize_levels(measurements, settings, curves)
 
-    # Already cut to start_f..end_f: the cut comes before the smoothing.
-    fout, aout, foutx, aoutx, fout2, aout2, fout3, aout3 = _smoothed(result, settings)
-
-    aout = [a - level for a in aout]
-    aoutx = [a - level for a in aoutx] if len(aoutx) > 0 else []
-    aout2 = [a - level for a in aout2]
-    aout3 = [a - level for a in aout3]
-
-    finished = {key: value for key, value in result.items() if key not in CURVE_NAMES}
-    finished["level"] = level
-    finished["response"] = {"f": fout, "db": aout}
-    finished["crosstalk"] = {"f": foutx, "db": aoutx}
-    finished["h2"] = {"f": fout2, "db": aout2}
-    finished["h3"] = {"f": fout3, "db": aout3}
+    finished = []
+    for measurement, own, level in zip(measurements, curves, levels):
+        done = {key: value for key, value in measurement.items() if key not in CURVE_NAMES}
+        done["level"] = level
+        for name in CURVE_NAMES:
+            f, a = own[name]
+            done[name] = {"f": f, "db": [x - level for x in a] if len(a) > 0 else []}
+        finished.append(done)
     return finished
-
-
-def finish_all(results, settings=None):
-    """
-    Finish a list of Results together: work out each one's level, then finish each.
-
-    In:  a list of Results; settings - see SETTINGS_DEFAULTS.
-    Out: a list of finished results, in the same order.
-    """
-    settings = _settings(settings, SETTINGS_DEFAULTS)
-    levels = normalising_levels(results, settings)
-    return [finish(result, level, settings) for result, level in zip(results, levels)]
 
 
 def plus_minus_db(finished, settings=None):
     """
     The +/- dB figures: the response's highest and lowest points inside the plotted
-    range, measured from its value at the normalise frequency, rounded.
+    range, measured from its value at the normalize frequency, rounded.
 
     In:  one finished result; settings - see SETTINGS_DEFAULTS.
     Out: (plus, minus), both positive numbers.
@@ -944,15 +1118,16 @@ def plus_minus_db(finished, settings=None):
 
 def csv_text(finished):
     """
-    One finished result as CSV text.
+    One finished measurement as CSV text.
 
     Every value is on the row of the frequency it was measured at, with a blank where
     a curve has no point at that frequency. (The harmonic curves have fewer points
     than the response.)
 
-    In:  one finished result.
+    In:  one finished measurement.
     Out: text with the columns Frequency, Amplitude, Crosstalk, 2nd Harmonic, 3rd Harmonic.
-         Frequency is a whole number; levels have two decimals.
+         Frequency is a whole number; levels have two decimals. A level that rounds to
+         zero is written 0.00, never -0.00.
     """
     import csv
     from io import StringIO
@@ -965,7 +1140,8 @@ def csv_text(finished):
         column = np.full(len(freqs), '', dtype=object)
         if len(curve["f"]) > 0:
             rows = np.searchsorted(freqs, np.asarray(curve["f"], dtype=float))
-            column[rows] = np.char.mod('%.2f', np.asarray(curve["db"], dtype=float))
+            levels = np.char.mod('%.2f', np.asarray(curve["db"], dtype=float))
+            column[rows] = np.where(levels == '-0.00', '0.00', levels)
         columns.append(column)
 
     csv_buffer = StringIO()
@@ -1042,7 +1218,7 @@ def draw_standard(finished, settings=None, now=None, stamp=None):
     """
     Draw a standard plot, in one of the five styles.
 
-    In:  finished - a list of one or two finished results (from finish_all).
+    In:  finished - a list of one or two finished results (from trim_smooth_normalize).
          The first is drawn blue, the second red.
          settings - see SETTINGS_DEFAULTS.
          now - the date and time for the stamp; the current time if not given.
@@ -1476,7 +1652,7 @@ def draw_standard(finished, settings=None, now=None, stamp=None):
     return fig
 
 
-MATPLOTLIB_DEFAULT_COLOURS = ('#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd',
+MATPLOTLIB_DEFAULT_COLORS = ('#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd',
                               '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf')
 
 CURVE_KIND_NAMES = {"response": "", "crosstalk": " xtalk", "h2": " 2h", "h3": " 3h"}
@@ -1486,7 +1662,7 @@ def comparison_labels(items, settings=None):
     """
     The legend label of each curve set in a comparison: the file's label, with "L" or
     "R" added when both channels of one recording are in the list, and "(ref)" on the
-    reference when normalising is in "reference" mode.
+    reference when normalizing is in "reference" mode.
 
     In:  items - as draw_comparison takes. settings - see SETTINGS_DEFAULTS.
     Out: a list of labels, one per item.
@@ -1511,8 +1687,8 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
     """
     Draw a comparison of several curve sets on one plot.
 
-    In:  items - a list of finished results (from finish_all), each with two more keys:
-             "colour": a number; the set is drawn in matplotlib's default colour of
+    In:  items - a list of finished results (from trim_smooth_normalize), each with two more keys:
+             "color": a number; the set is drawn in matplotlib's default color of
                        that number (the eleventh repeats the first),
              "show":   which of its curves to draw, from "response", "crosstalk",
                        "h2", "h3".
@@ -1560,14 +1736,14 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
     x_low, x_high = [], []
     response_low, response_high = [], []
     for item, label in zip(items, labels):
-        colour = MATPLOTLIB_DEFAULT_COLOURS[int(item.get("colour", 0)) % 10]
+        color = MATPLOTLIB_DEFAULT_COLORS[int(item.get("color", 0)) % 10]
         first = True
         for name in CURVE_NAMES:
             if not shown(item, name):
                 continue
             style = dict(lines[name])
             target = style.pop("ax")
-            line, = target.semilogx(item[name]["f"], item[name]["db"], color=colour, **style)
+            line, = target.semilogx(item[name]["f"], item[name]["db"], color=color, **style)
             x_low.append(np.min(item[name]["f"]))
             x_high.append(np.max(item[name]["f"]))
             if name == "response":
@@ -1725,17 +1901,17 @@ def close_figure(fig):
 
 def standard_plot(results, settings=None, now=None, stamp=None):
     """
-    Finish one or two Results and draw them as a standard plot.
+    Trim, smooth and normalize one or two measurements and draw them as a standard plot.
 
-    In:  results - a list of one or two Results (not finished). settings - see
+    In:  results - a list of one or two measurements. settings - see
          SETTINGS_DEFAULTS. now, stamp - as draw_standard.
     Out: {"png": the image's bytes,
           "svg": the same figure as a vector drawing (text),
-          "csv": one CSV text per result,
-          "plus_minus": one [plus, minus] pair per result}
+          "csv": one CSV text per measurement,
+          "plus_minus": one [plus, minus] pair per measurement}
     """
-    settings = _settings(settings, SETTINGS_DEFAULTS)
-    finished = finish_all(results, settings)
+    settings = _plot_settings(settings, results)
+    finished = trim_smooth_normalize(results, settings)
     fig = draw_standard(finished, settings, now=now, stamp=stamp)
     try:
         png = figure_png(fig)

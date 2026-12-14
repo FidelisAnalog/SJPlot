@@ -73,7 +73,7 @@ function peaks(samples, targetPoints) {
   return { data, peak };
 }
 
-function drawChannel(canvas, data, peak, colour) {
+function drawChannel(canvas, data, peak, color) {
   const ctx = canvas.getContext('2d');
   const { width, height } = canvas;
   const half = height / 2;
@@ -82,7 +82,7 @@ function drawChannel(canvas, data, peak, colour) {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
 
-  ctx.fillStyle = colour;
+  ctx.fillStyle = color;
   const barWidth = width / data.length;
   data.forEach(({ min, max }, i) => {
     const top = half - (max * scale * half);

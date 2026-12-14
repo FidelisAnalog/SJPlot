@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import Plotly from 'plotly.js-dist-min';
 import { useTheme } from '@mui/material/styles';
-import { colourOf, shownCurves } from '../plot/comparison.js';
+import { colorOf, shownCurves } from '../plot/comparison.js';
 
 const TICKS = [20, 50, 100, 500, 1000, 5000, 10000, 20000, 50000];
 const TICK_TEXT = ['20', '50', '100', '500', '1k', '5k', '10k', '20k', '50k'];
@@ -125,7 +125,7 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
           name: entry.label + curve.short,
           legendgroup: entry.key,
           showlegend: index === 0,
-          line: { color: colourOf(entry.set.colour), ...LINES[curve.name] },
+          line: { color: colorOf(entry.set.color), ...LINES[curve.name] },
           opacity: OPACITY[curve.name] ?? 1,
           yaxis: harmonic && secondAxis ? 'y2' : 'y',
           hovertemplate: '%{y:.2f} dB<extra>%{fullData.name}</extra>',
@@ -189,7 +189,7 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
           range: drawn.y2, autorange: false,
         },
       } : {}),
-      // The normalise marker: an "x" at 0 dB when every curve is set to the same point, otherwise a line.
+      // The normalize marker: an "x" at 0 dB when every curve is set to the same point, otherwise a line.
       shapes: inRange && normalizeMode !== 'same_point' ? [{
         type: 'line', xref: 'x', yref: 'paper', x0: normalize, x1: normalize, y0: 0, y1: 1, line: { color: MARKER, width: 1 },
       }] : [],

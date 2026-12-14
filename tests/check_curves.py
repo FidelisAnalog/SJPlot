@@ -9,9 +9,10 @@ save     Runs every listed file through the engine and writes its curves: the fo
          plots them (smoothing 0.5, 0 dB at 1 kHz, the record's end frequency). The first set
          saved is the baseline. It is never replaced: save stops if the folder already holds one.
 
-compare  Runs the same files again, with the settings saved beside their curves, and lists
-         every point that differs from the saved one: the frequency, both values and the
-         difference. It ends with status 0 when nothing differs and 1 when anything does.
+compare  Runs the same files again and lists every point that differs from the saved one: the
+         frequency, both values and the difference. It also lists any RIAA setting or end
+         frequency that the engine's records table now gives differently from the one saved
+         beside the curves. It ends with status 0 when nothing differs and 1 when anything does.
 
 RECORDINGS is the folder the recordings are in. It is only read; nothing is written there.
 
@@ -28,7 +29,6 @@ import argparse
 import json
 import math
 import os
-import re
 import subprocess
 import sys
 import warnings
@@ -68,26 +68,15 @@ TILT_LIMIT_DB = 8.0
 INDEX = "index.json"
 
 
-def page_settings():
+def table_settings(record, recording_type):
     """
-    Each record's RIAA settings and end frequency, read from the page's own table
-    (AUTOMATIC_SETTINGS in spa/src/config/testRecords.js).
+    What the engine's records table gives for a record and a recording type ("with" or "without").
 
-    Out: a dict, record -> {"with": (mode, inverse), "without": (mode, inverse), "end_f": Hz}
+    Out: {"riaa_mode", "riaa_inverse", "end_f"}
     """
-    row = re.compile(r"\s*'([^']+)':\s*\{ withRIAA: \{ mode: (\d), inverse: (\w+) \},\s*"
-                     r"withoutRIAA: \{ mode: (\d), inverse: (\w+) \}, end_f: (\d+) \}")
-    table = {}
-    with open(os.path.join(ROOT, "spa", "src", "config", "testRecords.js")) as source:
-        for line in source:
-            found = row.match(line)
-            if found:
-                table[found.group(1)] = {
-                    "with": (int(found.group(2)), found.group(3) == "true"),
-                    "without": (int(found.group(4)), found.group(5) == "true"),
-                    "end_f": int(found.group(6)),
-                }
-    return table
+    row = sj.RECORDS[record]
+    mode, inverse = row[recording_type + "_riaa"]
+    return {"riaa_mode": mode, "riaa_inverse": inverse, "end_f": row["end_f"]}
 
 
 def files_to_save(cut_files_path):
@@ -96,7 +85,6 @@ def files_to_save(cut_files_path):
 
     Out: a list of {"file", "record", "kind", "recording_type", "riaa_mode", "riaa_inverse", "end_f"}
     """
-    table = page_settings()
     wanted = [{"file": name, "record": record, "kind": "recording", "recording_type": "without"}
               for name, record in FULL_RECORDINGS]
     with open(cut_files_path) as source:
@@ -104,23 +92,23 @@ def files_to_save(cut_files_path):
             wanted.append({"file": entry["file"], "record": entry["record"], "kind": "sweep",
                            "recording_type": entry["recording_type"]})
     for entry in wanted:
-        mode, inverse = table[entry["record"]][entry["recording_type"]]
-        entry.update(riaa_mode=mode, riaa_inverse=inverse, end_f=table[entry["record"]]["end_f"])
+        entry.update(table_settings(entry["record"], entry["recording_type"]))
     return wanted
 
 
 def run_engine(recordings, entry):
     """
-    One file through the engine.
+    One file through the engine, as the Standard tab asks for it: the record and the recording
+    type are given, and the engine takes the RIAA settings and the end frequency from its own
+    records table.
 
     Out: a list with one item per sweep: {"channel", "as_analyzed": the four curves,
          "standard": the same four as the Standard tab plots them}. A curve is {"f": [...], "db": [...]}.
     """
     file_settings = {"id": entry["file"], "name": entry["file"], "kind": entry["kind"],
-                     "test_record": entry["record"], "riaa_mode": entry["riaa_mode"],
-                     "riaa_inverse": entry["riaa_inverse"]}
-    results = sj.analyse_file(os.path.join(recordings, entry["file"]), file_settings)
-    finished = sj.finish_all(results, {**STANDARD, "end_f": entry["end_f"]})
+                     "test_record": entry["record"], "recording_type": entry["recording_type"] + "_riaa"}
+    results = sj.analyze_file(os.path.join(recordings, entry["file"]), file_settings)
+    finished = sj.trim_smooth_normalize(results, {**STANDARD, "end_f": "record"})
 
     def curves(source):
         return {name: {"f": [float(f) for f in source[name]["f"]],
@@ -249,6 +237,10 @@ def compare(recordings, baseline):
             # Through JSON and back, so both sides are read the same way.
             lines, compared = differences(saved_sweeps, json.loads(json.dumps(new_sweeps)))
             total_sweeps += len(new_sweeps)
+        # The settings the curves were saved with, against what the records table gives now.
+        for key, now in table_settings(entry["record"], entry["recording_type"]).items():
+            if entry[key] != now:
+                lines.insert(0, f"  settings: {key} was {entry[key]!r} when saved; the records table now gives {now!r}")
         total_compared += compared
         if lines:
             files_differing += 1

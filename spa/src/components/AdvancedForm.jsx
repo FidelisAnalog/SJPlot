@@ -1,6 +1,6 @@
 import { Box, MenuItem, TextField, Typography } from '@mui/material';
 import {
-  TEST_RECORDS, PLOT_STYLES, RIAA_MODES, DEFAULT_PLOT_INFO, DEFAULT_EQUIP_INFO,
+  PLOT_STYLES, RIAA_MODES, DEFAULT_PLOT_INFO, DEFAULT_EQUIP_INFO,
 } from '../config/testRecords.js';
 import { GRID } from './StandardForm.jsx';
 
@@ -15,8 +15,11 @@ function Section({ title, children }) {
   );
 }
 
-/** Advanced's fields. There is no Recording Type and no automatic RIAA table here. */
-export default function AdvancedForm({ values, onChange, disabled }) {
+/**
+ * Advanced's fields. There is no Recording Type here: the RIAA settings are its own two boxes.
+ * records: the test records, as the engine lists them.
+ */
+export default function AdvancedForm({ values, onChange, disabled, records }) {
   const set = (key, convert = (v) => v) => (e) => onChange({ ...values, [key]: convert(e.target.value) });
   const field = { size: 'small', fullWidth: true, disabled };
 
@@ -34,7 +37,7 @@ export default function AdvancedForm({ values, onChange, disabled }) {
       <Section title="Sweep Extraction">
         <TextField {...field} select label="Test record (for sweep finding and record corrections)"
           value={values.testRecord} onChange={set('testRecord')}>
-          {TEST_RECORDS.map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
+          {records.map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
         </TextField>
         <TextField {...field} select label="Sweep Extraction" value={values.extractSweeps ? 1 : 0}
           onChange={set('extractSweeps', (v) => Number(v) === 1)}>

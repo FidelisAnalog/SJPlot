@@ -9,18 +9,18 @@ import ErrorDisplay from './ErrorDisplay.jsx';
 import { GRID } from './StandardForm.jsx';
 import { fileNameBase } from './PlotView.jsx';
 import {
-  AUTOMATIC_SETTINGS, DEFAULT_EQUIP_INFO, RECORDING_TYPES, TEST_RECORDS,
+  DEFAULT_EQUIP_INFO, RECORDING_TYPES, engineRecordingType, knownRecord,
 } from '../config/testRecords.js';
 import {
-  CURVES, SMOOTHING_CHOICES, baseName, colourOf, comparisonCsv, namesByWhatDiffers, shownCurves, shownSets,
+  CURVES, SMOOTHING_CHOICES, baseName, colorOf, comparisonCsv, namesByWhatDiffers, shownCurves, shownSets,
   titleByWhatIsShared,
 } from '../plot/comparison.js';
-import { analyseFile, drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
+import { analyzeFile, drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
 import { downloadUrl } from '../services/clipboard.js';
 import { loadExplorerSettings, saveExplorerSettings } from '../services/savedSettings.js';
 
 const CHANNEL_NAMES = { L: 'Left', R: 'Right' };
-const STATUS_TEXT = { queued: 'queued…', reading: 'reading…', analysing: 'analysing…' };
+const STATUS_TEXT = { queued: 'queued…', reading: 'reading…', analyzing: 'analyzing…' };
 const SHRINK = { inputLabel: { shrink: true } };
 
 function statusLine(file) {
@@ -55,7 +55,7 @@ function FileRow({ file, referenceMode, referenceKey, onRename, onRemove, onSet,
         const isReference = referenceMode && set.key === referenceKey;
         return (
           <Box key={set.key} sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mt: 1 }}>
-            <Box sx={{ width: 14, height: 14, borderRadius: '3px', bgcolor: colourOf(set.colour), flexShrink: 0 }} />
+            <Box sx={{ width: 14, height: 14, borderRadius: '3px', bgcolor: colorOf(set.color), flexShrink: 0 }} />
             <FormControlLabel
               sx={{ m: 0, minWidth: 84 }}
               control={<Checkbox size="small" checked={set.visible} onChange={(e) => onSet(set.key, { visible: e.target.checked })} sx={{ p: 0.5 }} />}
@@ -91,7 +91,7 @@ function FileRow({ file, referenceMode, referenceKey, onRename, onRemove, onSet,
  * The comparison explorer: load several recordings and compare any mix of their curves.
  * A starting point. Nothing here is kept when the page is reloaded.
  */
-export default function Explorer({ status, active, settings, onSettings }) {
+export default function Explorer({ status, active, settings, onSettings, records }) {
   const [files, setFiles] = useState([]);
   // What each file is, the test record, the recording type and the equipment line come back as
   // they were left on the last visit. The title does not. The author is not the Explorer's own:
@@ -100,7 +100,7 @@ export default function Explorer({ status, active, settings, onSettings }) {
     const saved = loadExplorerSettings();
     return {
       kind: saved.kind === 'sweep' ? 'sweep' : 'recording',
-      testRecord: AUTOMATIC_SETTINGS[saved.testRecord] ? saved.testRecord : 'STR100',
+      testRecord: knownRecord(saved.testRecord, records),
       recordingType: RECORDING_TYPES.some((type) => type.value === saved.recordingType) ? saved.recordingType : 'withRIAA',
     };
   });
@@ -120,25 +120,24 @@ export default function Explorer({ status, active, settings, onSettings }) {
   const [error, setError] = useState(null);
   const [dragOver, setDragOver] = useState(false);
   const nextId = useRef(1);
-  const nextColour = useRef(0);
+  const nextColor = useRef(0);
   const queue = useRef(Promise.resolve());
   const inputRef = useRef(null);
   const zoomRef = useRef(null); // set by the plot: gives the zoomed region, or null
 
   const patchFile = (id, patch) => setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)));
 
-  // Files are analysed one after another. One that fails shows its message in its row; the rest carry on.
+  // Files are analyzed one after another. One that fails shows its message in its row; the rest carry on.
   const addFiles = useCallback((list) => {
     const chosen = [...list];
     if (!chosen.length) return;
-    const automatic = AUTOMATIC_SETTINGS[source.testRecord];
-    const riaa = automatic[source.recordingType];
     const items = chosen.map((file) => ({
       // label is only what the user has typed; until they type one (renamed), the file is named
       // by what sets it apart from the others loaded. See namedFiles below.
       id: nextId.current++, file, name: file.name, label: baseName(file.name), renamed: false, status: 'queued', sets: [],
       // The record and recording type are the ones chosen when the file was added.
-      settings: { kind: source.kind, test_record: source.testRecord, riaa_mode: riaa.mode, riaa_inverse: riaa.inverse },
+      // The engine takes the RIAA settings from its records table.
+      settings: { kind: source.kind, test_record: source.testRecord, recording_type: engineRecordingType(source.recordingType) },
     }));
     setFiles((prev) => [...prev, ...items.map(({ file, ...rest }) => rest)]);
 
@@ -155,13 +154,13 @@ export default function Explorer({ status, active, settings, onSettings }) {
           if (!item.name.toLowerCase().endsWith('.wav')) throw new Error('Only WAV files are supported.');
           patchFile(item.id, { status: 'reading' });
           const bytes = new Uint8Array(await item.file.arrayBuffer());
-          patchFile(item.id, { status: 'analysing' });
-          const results = await analyseFile(bytes, { ...item.settings, id: item.id, name: item.name, label: item.label });
-          // Each curve set takes the next colour, and keeps it.
+          patchFile(item.id, { status: 'analyzing' });
+          const results = await analyzeFile(bytes, { ...item.settings, id: item.id, name: item.name, label: item.label });
+          // Each curve set takes the next color, and keeps it.
           const sets = results.map((result) => ({
             key: `${item.id}:${result.channel || 'S'}`,
             channel: result.channel,
-            colour: nextColour.current++,
+            color: nextColor.current++,
             visible: true,
             show: { response: true, crosstalk: false, h2: false, h3: false },
             has: Object.fromEntries(CURVES.map((curve) => [curve.name, result[curve.name].f.length > 0])),
@@ -207,7 +206,7 @@ export default function Explorer({ status, active, settings, onSettings }) {
   const normalize = /^\s*\d+\s*$/.test(view.normalize) ? parseInt(view.normalize, 10) : null;
   const endF = String(view.endF).trim() === '' ? null : parseInt(view.endF, 10);
 
-  // Changing smoothing or normalising finishes the curves again. Showing and hiding does not.
+  // Changing smoothing or normalizing finishes the curves again. Showing and hiding does not.
   const resultsKey = allSets.map((set) => set.key).join(',');
   const referenceIndex = referenceMode ? Math.max(0, allSets.findIndex((set) => set.key === referenceKey)) : 0;
   useEffect(() => {
@@ -224,7 +223,7 @@ export default function Explorer({ status, active, settings, onSettings }) {
       if (!stale) setError({ message: String(e?.message || e), traceback: e?.traceback || '' });
     });
     return () => { stale = true; };
-    // allSets is stood in for by resultsKey: the Results themselves never change once analysed.
+    // allSets is stood in for by resultsKey: the Results themselves never change once analyzed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resultsKey, view.smoothing, view.normMode, normalize, endF, referenceIndex]);
 
@@ -249,7 +248,7 @@ export default function Explorer({ status, active, settings, onSettings }) {
     status.begin();
     try {
       const items = drawable.map((entry) => ({
-        ...entry.curves, label: entry.file.label, colour: entry.set.colour, show: shownCurves(entry).map((curve) => curve.name),
+        ...entry.curves, label: entry.file.label, color: entry.set.color, show: shownCurves(entry).map((curve) => curve.name),
       }));
       const drawn = await drawComparisonPlot(items, {
         // A blank equipment line stays blank on the image.
@@ -285,7 +284,7 @@ export default function Explorer({ status, active, settings, onSettings }) {
             <MenuItem value="sweep">One sweep, already cut</MenuItem>
           </TextField>
           <TextField {...field} select label="Test Record" value={source.testRecord} onChange={setSourceField('testRecord')}>
-            {TEST_RECORDS.map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
+            {records.map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
           </TextField>
           <TextField {...field} select label="Recording Type" value={source.recordingType} onChange={setSourceField('recordingType')}>
             {RECORDING_TYPES.map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}

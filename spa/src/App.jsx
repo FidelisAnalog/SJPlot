@@ -4,13 +4,14 @@ import ErrorDisplay from './components/ErrorDisplay.jsx';
 import StandardAdvanced from './components/StandardAdvanced.jsx';
 import Explorer from './components/Explorer.jsx';
 import Footer from './components/Footer.jsx';
-import { initPyBridge, onStatus } from './services/pyBridge.js';
+import { initPyBridge, onStatus, recordNames } from './services/pyBridge.js';
+import { knownRecord } from './config/testRecords.js';
 import {
   loadTabSettings, saveTabSettings, loadAuthor, saveAuthor,
 } from './services/savedSettings.js';
 import { fileUrlFromAddress, clearFileFromAddress, fetchWavFromUrl } from './services/remoteFile.js';
 
-const STATUS_COLOURS = { ok: 'success.main', error: 'error.main' };
+const STATUS_COLORS = { ok: 'success.main', error: 'error.main' };
 const TABS = ['standard', 'advanced', 'explorer'];
 const READY = { text: 'Ready', state: 'ok' };
 // Tab text halfway between MUI's usual 0.875rem and one and a half times that.
@@ -18,7 +19,7 @@ const TAB_SX = { textTransform: 'none', fontSize: '1.09375rem' };
 
 function StatusDot({ state }) {
   return (
-    <Box sx={{ width: 11, height: 11, borderRadius: '50%', bgcolor: STATUS_COLOURS[state] ?? 'text.disabled', flexShrink: 0 }} />
+    <Box sx={{ width: 11, height: 11, borderRadius: '50%', bgcolor: STATUS_COLORS[state] ?? 'text.disabled', flexShrink: 0 }} />
   );
 }
 
@@ -31,6 +32,8 @@ export default function App() {
   // A file named in the address (?file=...), fetched once and handed to Standard and to Advanced.
   const [link, setLink] = useState({ note: '', file: null, error: '' });
   const [pyReady, setPyReady] = useState(false);
+  // The test records, from the engine. The tabs and forms wait for them: see the end of this file.
+  const [records, setRecords] = useState([]);
   // The status line. While Python is loading or something is running it shows the live message.
   // Otherwise it shows the last outcome of the tab you are on: each tab keeps its own.
   const [liveText, setLiveText] = useState('Loading Python runtime...');
@@ -46,6 +49,7 @@ export default function App() {
       setLiveText(message);
     });
     initPyBridge().then(() => {
+      setRecords(recordNames());
       setPyReady(true);
     }).catch((e) => {
       setLoadError(String(e?.message || e));
@@ -56,7 +60,7 @@ export default function App() {
   useEffect(() => { saveTabSettings('advanced', advanced); }, [advanced]);
   useEffect(() => { saveAuthor(author); }, [author]);
 
-  // ?file=<address> loads that file as the first file. It is not analysed until Analyze is pressed.
+  // ?file=<address> loads that file as the first file. It is not analyzed until Analyze is pressed.
   useEffect(() => {
     const fileUrl = fileUrlFromAddress();
     if (!fileUrl) return;
@@ -67,9 +71,12 @@ export default function App() {
     }).catch((e) => setLink({ note: '', file: null, error: e.message }));
   }, []);
 
-  /** A tab's own settings with the shared author folded in, and the way to change them. */
+  /**
+   * A tab's own settings with the shared author folded in, and the way to change them.
+   * A record that was saved but that the engine does not list gives way to the first it does.
+   */
   const withAuthor = (own, setOwn) => ({
-    settings: { ...own, author },
+    settings: { ...own, author, testRecord: knownRecord(own.testRecord, records) },
     onSettings: (next) => {
       const { author: nextAuthor, ...rest } = next;
       setAuthor(nextAuthor);
@@ -113,23 +120,35 @@ export default function App() {
 
       <ErrorDisplay message={loadError} />
 
-      <Tabs value={tab} onChange={(e, value) => setTab(value)} sx={{ borderBottom: 1, borderColor: 'divider' }}>
-        <Tab value="standard" label="Standard" disabled={processing} sx={TAB_SX} />
-        <Tab value="advanced" label="Advanced" disabled={processing} sx={TAB_SX} />
-        <Tab value="explorer" label="Explorer" disabled={processing} sx={TAB_SX} />
-      </Tabs>
+      {/* Until Python is ready there is only the status line above and this: the list of test
+          records comes from the engine, so the tabs and forms cannot be drawn before it. */}
+      {!pyReady && !loadError && (
+        <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 240 }}>
+          <CircularProgress size={32} />
+        </Box>
+      )}
 
-      {/* All three stay in the page, each with its own files, settings and result, so none loses
-          anything when another is shown. */}
-      <Box sx={{ display: tab === 'standard' ? 'block' : 'none' }}>
-        <StandardAdvanced mode="standard" active={tab === 'standard'} status={statuses.standard} link={link} {...withAuthor(standard, setStandard)} />
-      </Box>
-      <Box sx={{ display: tab === 'advanced' ? 'block' : 'none' }}>
-        <StandardAdvanced mode="advanced" active={tab === 'advanced'} status={statuses.advanced} link={link} {...withAuthor(advanced, setAdvanced)} />
-      </Box>
-      <Box sx={{ display: tab === 'explorer' ? 'block' : 'none' }}>
-        <Explorer status={statuses.explorer} active={tab === 'explorer'} settings={{ author }} onSettings={(next) => setAuthor(next.author)} />
-      </Box>
+      {pyReady && (
+        <>
+        <Tabs value={tab} onChange={(e, value) => setTab(value)} sx={{ borderBottom: 1, borderColor: 'divider' }}>
+          <Tab value="standard" label="Standard" disabled={processing} sx={TAB_SX} />
+          <Tab value="advanced" label="Advanced" disabled={processing} sx={TAB_SX} />
+          <Tab value="explorer" label="Explorer" disabled={processing} sx={TAB_SX} />
+        </Tabs>
+
+        {/* All three stay in the page, each with its own files, settings and result, so none loses
+            anything when another is shown. */}
+        <Box sx={{ display: tab === 'standard' ? 'block' : 'none' }}>
+          <StandardAdvanced mode="standard" active={tab === 'standard'} status={statuses.standard} link={link} records={records} {...withAuthor(standard, setStandard)} />
+        </Box>
+        <Box sx={{ display: tab === 'advanced' ? 'block' : 'none' }}>
+          <StandardAdvanced mode="advanced" active={tab === 'advanced'} status={statuses.advanced} link={link} records={records} {...withAuthor(advanced, setAdvanced)} />
+        </Box>
+        <Box sx={{ display: tab === 'explorer' ? 'block' : 'none' }}>
+          <Explorer status={statuses.explorer} active={tab === 'explorer'} settings={{ author }} onSettings={(next) => setAuthor(next.author)} records={records} />
+        </Box>
+        </>
+      )}
 
       <Footer />
     </Box>

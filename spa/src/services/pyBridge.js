@@ -3,7 +3,7 @@
  * Safari. The page does not respond while Python runs; the status callback gives the browser a
  * moment to repaint between stages.
  *
- * Python keeps nothing between calls. The page holds every Result and passes it back in.
+ * Python keeps nothing between calls. The page holds every measurement and passes it back in.
  */
 import { assetUrl } from '../config/runtime.js';
 
@@ -16,6 +16,7 @@ let pyodide = null;
 let ready = false;
 let initPromise = null;
 let statusListener = null;
+let records = [];
 
 /** @param {(message: string) => void} listener Called with each status message. */
 export function onStatus(listener) {
@@ -57,8 +58,9 @@ function status(message) {
   return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 }
 
-// A few lines of Python that call the engine's steps in turn and wait on the status function
-// between them. The engine's own functions stay ordinary.
+// A few lines of Python between the page and the engine. The order of the steps for a file is
+// the engine's own (analysis_steps): this only shows each step's name as the engine gives it, and
+// waits on the status function before letting it carry on.
 const GLUE = `
 import sys as _sys, json as _json, traceback as _tb, gc as _gc, base64 as _b64, importlib as _il
 import matplotlib
@@ -75,25 +77,19 @@ def _sj_fail(error):
                                   "traceback": _tb.format_exc()}})
 
 
-async def _sj_analyse_file(js_bytes, settings_json):
+def _sj_records():
+    return _json.dumps({"ok": _sj.record_names()})
+
+
+async def _sj_analyze_file(js_bytes, settings_json):
     try:
-        settings = {**_sj.FILE_DEFAULTS, **_json.loads(settings_json)}
-        await _sj_status("Reading file")
-        data = js_bytes.to_bytes()
-        audio, rate = _sj.read_wav(data)
-        del data
-        if rate < 96000:
-            await _sj_status("Resampling to 96 kHz")
-        audio, working_rate = _sj.correct_audio(audio, rate, settings)
-        if settings["kind"] == "recording":
-            await _sj_status("Finding sweeps")
-        pieces = _sj.cut_pieces(audio, working_rate, settings)
-        del audio
-        results = []
-        for channel, piece in pieces:
-            await _sj_status({"L": "Analysing left", "R": "Analysing right"}.get(channel, "Analysing"))
-            results.append(_sj.analyse_piece(piece, working_rate, settings, channel, rate))
-        return _json.dumps({"ok": results})
+        steps = _sj.analysis_steps(js_bytes.to_bytes(), _json.loads(settings_json))
+        while True:
+            try:
+                step = next(steps)
+            except StopIteration as done:
+                return _json.dumps({"ok": done.value})
+            await _sj_status(step)
     except Exception as error:
         return _sj_fail(error)
     finally:
@@ -102,7 +98,7 @@ async def _sj_analyse_file(js_bytes, settings_json):
 
 def _sj_finish(results_json, settings_json):
     try:
-        finished = _sj.finish_all(_json.loads(results_json), _json.loads(settings_json))
+        finished = _sj.trim_smooth_normalize(_json.loads(results_json), _json.loads(settings_json))
         return _json.dumps({"ok": finished}, default=float)
     except Exception as error:
         return _sj_fail(error)
@@ -166,6 +162,7 @@ async function init() {
   pyodide.FS.writeFile(ENGINE_PATH, await response.text());
   pyodide.globals.set('_sj_status', status);
   pyodide.runPython(GLUE);
+  records = JSON.parse(pyodide.runPython('_sj_records()')).ok;
 
   ready = true;
   await status('Ready');
@@ -192,6 +189,14 @@ async function ensureReady() {
   await initPyBridge();
 }
 
+/**
+ * The test records, from the engine's own table. Empty until Python is ready.
+ * @returns {{value: string, label: string}[]} value is what a file's settings name the record by.
+ */
+export function recordNames() {
+  return records;
+}
+
 /** Call one of the glue functions and unwrap its JSON answer. No second try on failure. */
 async function call(name, ...args) {
   await ensureReady();
@@ -208,18 +213,18 @@ async function call(name, ...args) {
 }
 
 /**
- * Analyse one file.
+ * Analyze one file.
  * @param {Uint8Array} bytes The WAV file's bytes.
  * @param {object} fileSettings That file's settings (see FILE_DEFAULTS in SJPlot.py).
- * @returns {Promise<object[]>} One or two Results.
+ * @returns {Promise<object[]>} One or two measurements.
  */
-export function analyseFile(bytes, fileSettings) {
-  return call('_sj_analyse_file', bytes, JSON.stringify(fileSettings));
+export function analyzeFile(bytes, fileSettings) {
+  return call('_sj_analyze_file', bytes, JSON.stringify(fileSettings));
 }
 
 /**
  * Draw a standard plot.
- * @param {object[]} results One or two Results.
+ * @param {object[]} results One or two measurements.
  * @param {object} settings See SETTINGS_DEFAULTS in SJPlot.py.
  * @returns {Promise<{png: string, svg: string, csv: string[], plus_minus: number[][]}>} png is base64.
  */
@@ -228,10 +233,10 @@ export function drawStandardPlot(results, settings) {
 }
 
 /**
- * Finish curves: smooth, normalise and cut them to the range.
- * @param {object[]} results Results, all of them, shown or not.
- * @param {object} settings Smoothing and normalising settings (see SETTINGS_DEFAULTS in SJPlot.py).
- * @returns {Promise<object[]>} Finished results, in the same order.
+ * Finish curves: smooth, normalize and cut them to the range.
+ * @param {object[]} results Measurements, all of them, shown or not.
+ * @param {object} settings Smoothing and normalizing settings (see SETTINGS_DEFAULTS in SJPlot.py).
+ * @returns {Promise<object[]>} Finished measurements, in the same order.
  */
 export function finishCurves(results, settings) {
   return call('_sj_finish', JSON.stringify(results), JSON.stringify(settings));
@@ -239,7 +244,7 @@ export function finishCurves(results, settings) {
 
 /**
  * Draw a comparison image.
- * @param {object[]} items Finished results, each with "colour" (a number) and "show" (curve names).
+ * @param {object[]} items Finished measurements, each with "color" (a number) and "show" (curve names).
  * @param {object} settings
  * @returns {Promise<{png: string}>} png is base64.
  */

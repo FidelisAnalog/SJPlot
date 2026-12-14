@@ -6,8 +6,8 @@ import { copyImage, downloadUrl } from '../services/clipboard.js';
 import { CONTRIBUTE_URL } from '../config/testRecords.js';
 
 /**
- * Dark values for the plot's colour roles (see plot/themeSvg.js). First try; expect to change.
- * --plot-marker (the magenta normalise marker and watermark) has no value yet, so it stays magenta.
+ * Dark values for the plot's color roles (see plot/themeSvg.js). First try; expect to change.
+ * --plot-marker (the magenta normalize marker and watermark) has no value yet, so it stays magenta.
  */
 const DARK_ROLES = {
   '--plot-bg': '#23272a',
@@ -32,7 +32,7 @@ const csvUrl = (text) => `data:text/csv;charset=utf-8,${encodeURIComponent(text)
 
 /**
  * The result of a standard run: the plot on the dark page (matplotlib's vector drawing,
- * recoloured), copy and download of the white PNG, and the CSV download.
+ * recolored), copy and download of the white PNG, and the CSV download.
  * Only one of these may be in the page at a time, because matplotlib gives every figure the
  * same element ids.
  */
@@ -97,7 +97,7 @@ export default function PlotView({ plot, plotInfo }) {
             '& svg': { width: '100%', height: 'auto', display: 'block' },
             // matplotlib's own rule, kept to the plot.
             '& svg *': { strokeLinejoin: 'round', strokeLinecap: 'butt' },
-            // Black lettering carries no colour of its own in the drawing.
+            // Black lettering carries no color of its own in the drawing.
             '& svg g[id^="text_"]': { fill: 'var(--plot-ink, #000000)' },
           }}
         />
