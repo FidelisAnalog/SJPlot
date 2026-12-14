@@ -3,14 +3,13 @@
  * Safari. The page does not respond while Python runs; the status callback gives the browser a
  * moment to repaint between stages.
  *
+ * The Explorer analyzes its files elsewhere, on workers with a Python each (analysisPool.js), and
+ * comes back here for everything else, and for analyzing too if the workers cannot be used.
+ *
  * Python keeps nothing between calls. The page holds every measurement and passes it back in.
  */
 import { assetUrl } from '../config/runtime.js';
-
-// The version today's sjplot.com/online runs (through PyScript 2025.8.1), with the same numpy,
-// scipy and matplotlib, so the two pages can be compared like for like.
-const PYODIDE_VERSION = '0.28.1';
-const ENGINE_PATH = '/home/pyodide/SJPlot.py';
+import { ENGINE_GLUE, ENGINE_PATH, PYODIDE_BASE } from './engineGlue.js';
 
 let pyodide = null;
 let ready = false;
@@ -62,20 +61,11 @@ function status(message) {
 // the engine's own (analysis_steps): this only shows each step's name as the engine gives it, and
 // waits on the status function before letting it carry on.
 const GLUE = `
-import sys as _sys, json as _json, traceback as _tb, gc as _gc, base64 as _b64, importlib as _il
+import base64 as _b64
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot
-if "/home/pyodide" not in _sys.path:
-    _sys.path.insert(0, "/home/pyodide")
-_il.invalidate_caches()
-import SJPlot as _sj
-
-
-def _sj_fail(error):
-    return _json.dumps({"error": {"message": str(error) or "An unknown error occurred",
-                                  "traceback": _tb.format_exc()}})
-
+${ENGINE_GLUE}
 
 def _sj_records():
     return _json.dumps({"ok": _sj.record_names()})
@@ -127,6 +117,14 @@ async def _sj_standard_plot(results_json, settings_json):
         _gc.collect()
 `;
 
+/**
+ * The engine's full address. Its tag changes whenever the engine does, so a new page never runs
+ * an old cached copy. Full, because an analysis worker has no page address to work one out from.
+ */
+export function engineUrl() {
+  return new URL(`${assetUrl('python/SJPlot.py')}?v=${__ENGINE_TAG__}`, document.baseURI).href;
+}
+
 function loadScript(src) {
   return new Promise((resolve, reject) => {
     const script = document.createElement('script');
@@ -141,7 +139,7 @@ async function init() {
   lastWall = performance.now();
   await status('Loading Python runtime...');
   if (!globalThis.loadPyodide) {
-    await loadScript(`https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/pyodide.js`);
+    await loadScript(`${PYODIDE_BASE}pyodide.js`);
   }
   pyodide = await globalThis.loadPyodide();
 
@@ -153,8 +151,7 @@ async function init() {
   await pyodide.loadPackage(['matplotlib']);
 
   await status('Loading SJPlot...');
-  // The tag changes whenever the engine does, so a new page never runs an old cached copy.
-  const response = await fetch(`${assetUrl('python/SJPlot.py')}?v=${__ENGINE_TAG__}`);
+  const response = await fetch(engineUrl());
   if (!response.ok) {
     throw new Error(`Could not load SJPlot.py: ${response.status} ${response.statusText}`);
   }

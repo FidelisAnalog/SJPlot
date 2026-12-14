@@ -94,6 +94,8 @@ export default function App() {
       pyReady,
       processing,
       begin() { setLiveText('Starting...'); setProcessing(true); },
+      /** What to show while working, when it is not Python on the page that says so. */
+      say(text) { setLiveText(text); },
       done(text) { finish(text, 'ok'); },
       failed(text) { finish(text, 'error'); },
       /** Finished something that is not an analysis (a download): the tab's outcome stands. */

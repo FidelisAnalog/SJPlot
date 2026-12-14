@@ -17,7 +17,8 @@ import {
   smoothingMark,
   titleByWhatIsShared,
 } from '../plot/comparison.js';
-import { analyzeFile, drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
+import { drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
+import { analyzeInPool, startAnalysisPool } from '../services/analysisPool.js';
 import { downloadUrl } from '../services/clipboard.js';
 import { loadExplorerSettings, saveExplorerSettings } from '../services/savedSettings.js';
 
@@ -243,7 +244,12 @@ export default function Explorer({ status, active, settings, onSettings, records
 
   const patchFile = (id, patch) => setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)));
 
-  // Files are analyzed one after another. One that fails shows its message in its row; the rest carry on.
+  // The workers that analyze files start loading when the Explorer is first shown.
+  useEffect(() => { if (active) startAnalysisPool(); }, [active]);
+
+  // Files are analyzed side by side (see analysisPool.js), and their cards are filled in file
+  // order: a file that is done waits for those before it, so each curve set takes the color it
+  // would have had one file at a time. One that fails shows its message in its row; the rest carry on.
   const addFiles = useCallback((list) => {
     const chosen = [...list];
     if (!chosen.length) return;
@@ -262,19 +268,28 @@ export default function Explorer({ status, active, settings, onSettings, records
 
     // The files added together are one run: its time runs from the first file's start to the
     // last one's end, and the status line reports the whole of it.
-    const run = { started: 0, failed: 0 };
-    items.forEach((item, index) => {
-      queue.current = queue.current.then(async () => {
-        if (index === 0) {
-          run.started = performance.now();
-          status.begin();
-        }
+    queue.current = queue.current.then(async () => {
+      const started = performance.now();
+      const howMany = `${items.length} ${items.length === 1 ? 'file' : 'files'}`;
+      let analyzed = 0;
+      let failed = 0;
+      const progress = () => status.say(items.length === 1 ? 'Analyzing...' : `Analyzing: ${analyzed} of ${howMany} done`);
+      status.begin();
+      progress();
+
+      const analyses = items.map((item) => {
+        const analysis = item.name.toLowerCase().endsWith('.wav')
+          ? analyzeInPool(item.file, { ...item.settings, id: item.id, name: item.name, label: item.label }, (stage) => patchFile(item.id, { status: stage }))
+          : Promise.reject(new Error('Only WAV files are supported.'));
+        // Counted as each finishes, in whatever order that is.
+        const count = () => { analyzed += 1; progress(); };
+        analysis.then(count, count);
+        return analysis;
+      });
+
+      for (const [index, item] of items.entries()) {
         try {
-          if (!item.name.toLowerCase().endsWith('.wav')) throw new Error('Only WAV files are supported.');
-          patchFile(item.id, { status: 'reading' });
-          const bytes = new Uint8Array(await item.file.arrayBuffer());
-          patchFile(item.id, { status: 'analyzing' });
-          const results = await analyzeFile(bytes, { ...item.settings, id: item.id, name: item.name, label: item.label });
+          const results = await analyses[index];
           // Each curve set takes the next color, and keeps it.
           const sets = results.map((result) => ({
             key: `${item.id}:${result.channel || 'S'}`,
@@ -290,15 +305,14 @@ export default function Explorer({ status, active, settings, onSettings, records
             ? { ...f, status: 'done', sets: f.linked ? followMaster(sets, masterRef.current) : sets, sampleRate: results[0].sample_rate }
             : f)));
         } catch (e) {
-          run.failed += 1;
+          failed += 1;
           patchFile(item.id, { status: 'error', error: String(e?.message || e) });
         }
-        if (index === items.length - 1) {
-          const complete = `Analysis complete (${((performance.now() - run.started) / 1000).toFixed(1)} s)`;
-          if (run.failed === 0) status.done(complete);
-          else status.failed(`${complete}, ${run.failed} of ${items.length} ${items.length === 1 ? 'file' : 'files'} failed`);
-        }
-      });
+      }
+
+      const complete = `Analysis complete (${((performance.now() - started) / 1000).toFixed(1)} s)`;
+      if (failed === 0) status.done(complete);
+      else status.failed(`${complete}, ${failed} of ${howMany} failed`);
     });
   }, [source, status, linkFiles]);
 
