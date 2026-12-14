@@ -2130,8 +2130,9 @@ def close_figure(fig):
 def standard_plot(results, settings=None, now=None, stamp=None):
     """
     Trim, smooth and normalize one or two measurements and draw them as a standard plot.
+    Given more than two, it takes the first two and ignores the rest.
 
-    In:  results - a list of one or two measurements. settings - see
+    In:  results - a list of measurements. settings - see
          SETTINGS_DEFAULTS. now, stamp - as draw_standard.
     Out: {"png": the image's bytes,
           "svg": the same figure as a vector drawing (text),
@@ -2139,7 +2140,8 @@ def standard_plot(results, settings=None, now=None, stamp=None):
           "plus_minus": one [plus, minus] pair per measurement}
     """
     if len(results) > 2:
-        raise ValueError(f"These files hold {len(results)} sweeps. A standard plot takes one or two.")
+        logger.info(f"These files hold {len(results)} sweeps. The standard plot takes the first two.")
+        results = results[:2]
     settings = _plot_settings(settings, results)
     finished = trim_smooth_normalize(results, settings)
     fig = draw_standard(finished, settings, now=now, stamp=stamp)
