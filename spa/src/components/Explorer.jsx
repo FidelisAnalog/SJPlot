@@ -18,7 +18,8 @@ import {
   titleByWhatIsShared,
 } from '../plot/comparison.js';
 import { drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
-import { analyzeInPool, startAnalysisPool } from '../services/analysisPool.js';
+import { analyzeInPool, startAnalysisPool, workersInUse } from '../services/analysisPool.js';
+import { NORM_MODE_NAMES, newRunId, track } from '../services/analytics.js';
 import { downloadUrl } from '../services/clipboard.js';
 import { loadExplorerSettings, saveExplorerSettings } from '../services/savedSettings.js';
 
@@ -239,6 +240,7 @@ export default function Explorer({ status, active, settings, onSettings, records
   const nextId = useRef(1);
   const nextColor = useRef(0);
   const queue = useRef(Promise.resolve());
+  const lastRunId = useRef(null); // the latest batch of files, for usage tracking
   const inputRef = useRef(null);
   const zoomRef = useRef(null); // set by the plot: gives the region on screen
 
@@ -268,8 +270,15 @@ export default function Explorer({ status, active, settings, onSettings, records
 
     // The files added together are one run: its time runs from the first file's start to the
     // last one's end, and the status line reports the whole of it.
+    // For usage tracking: the batch's ID, and the record and recording type it was added under.
+    const runId = newRunId();
+    const addedAs = {
+      test_record: source.testRecord,
+      recording_type: source.recordingType === CUSTOM ? 'custom' : engineRecordingType(source.recordingType),
+    };
     queue.current = queue.current.then(async () => {
       const started = performance.now();
+      lastRunId.current = runId;
       const howMany = `${items.length} ${items.length === 1 ? 'file' : 'files'}`;
       let analyzed = 0;
       let failed = 0;
@@ -310,6 +319,10 @@ export default function Explorer({ status, active, settings, onSettings, records
         }
       }
 
+      track('explorer_run', {
+        run_id: runId, ...addedAs, file_count: items.length, failed_count: failed,
+        duration_ms: Math.round(performance.now() - started), workers: workersInUse(),
+      });
       const complete = `Analysis complete (${((performance.now() - started) / 1000).toFixed(1)} s)`;
       if (failed === 0) status.done(complete);
       else status.failed(`${complete}, ${failed} of ${howMany} failed`);
@@ -396,6 +409,14 @@ export default function Explorer({ status, active, settings, onSettings, records
   const title = titleEdited ? view.plotInfo : autoTitle;
   const base = fileNameBase(title || 'SJPlot comparison');
 
+  // The image or the CSV was downloaded.
+  const downloaded = (kind) => track('explorer_download', {
+    run_id: lastRunId.current, download_kind: kind,
+    curve_count: drawable.reduce((count, entry) => count + shownCurves(entry).length, 0),
+    smoothing: SMOOTHING_CHOICES.find((choice) => choice.value === view.smoothing)?.label.toLowerCase(),
+    norm_mode: NORM_MODE_NAMES[view.normMode],
+  });
+
   const downloadImage = async () => {
     setError(null);
     status.begin();
@@ -412,6 +433,7 @@ export default function Explorer({ status, active, settings, onSettings, records
         view: zoomRef.current?.() ?? null,
       });
       downloadUrl(`data:image/png;base64,${drawn.png}`, `${base}.png`);
+      downloaded('png');
       // Back to the last analysis message, not "Ready".
       status.resume();
     } catch (e) {
@@ -421,7 +443,10 @@ export default function Explorer({ status, active, settings, onSettings, records
   };
 
   // A smoothing other than the default (or none) is noted in the CSV's curve headings: "30k L (1/6)".
-  const downloadCsv = () => downloadUrl(`data:text/csv;charset=utf-8,${encodeURIComponent(comparisonCsv(drawable, smoothingMark(view.smoothing)))}`, `${base}.csv`);
+  const downloadCsv = () => {
+    downloadUrl(`data:text/csv;charset=utf-8,${encodeURIComponent(comparisonCsv(drawable, smoothingMark(view.smoothing)))}`, `${base}.csv`);
+    downloaded('csv');
+  };
 
   const setSourceField = (key) => (e) => setSource({ ...source, [key]: e.target.value });
   const setViewField = (key) => (e) => setView({ ...view, [key]: e.target.value });

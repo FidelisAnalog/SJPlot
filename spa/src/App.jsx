@@ -10,6 +10,7 @@ import {
   loadTabSettings, saveTabSettings, loadAuthor, saveAuthor,
 } from './services/savedSettings.js';
 import { fileUrlFromAddress, clearFileFromAddress, fetchWavFromUrl } from './services/remoteFile.js';
+import { loadErrorKind, track } from './services/analytics.js';
 
 const STATUS_COLORS = { ok: 'success.main', error: 'error.main' };
 const TABS = ['standard', 'advanced', 'explorer'];
@@ -53,6 +54,7 @@ export default function App() {
       setPyReady(true);
     }).catch((e) => {
       setLoadError(String(e?.message || e));
+      track('python_load_error', { error_kind: loadErrorKind(e) });
     });
   }, []);
 

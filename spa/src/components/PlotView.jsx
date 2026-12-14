@@ -35,8 +35,9 @@ const csvUrl = (text) => `data:text/csv;charset=utf-8,${encodeURIComponent(text)
  * recolored), copy and download of the white PNG, and the CSV download.
  * Only one of these may be in the page at a time, because matplotlib gives every figure the
  * same element ids.
+ * onUse is told when the plot is taken: 'plot_copy', 'plot_download' or 'csv_download'.
  */
-export default function PlotView({ plot, plotInfo }) {
+export default function PlotView({ plot, plotInfo, onUse = () => {} }) {
   const markup = useMemo(() => (plot ? { __html: themableSvg(plot.svg) } : null), [plot]);
   const [notice, setNotice] = useState('');
   if (!plot) return null;
@@ -46,12 +47,14 @@ export default function PlotView({ plot, plotInfo }) {
 
   const copy = () => {
     setNotice('');
+    onUse('plot_copy');
     copyImage(fetch(pngUrl).then((r) => r.blob()))
       .then(() => setNotice('Copied'))
       .catch((e) => setNotice(e.message));
   };
 
   const downloadCsv = () => {
+    onUse('csv_download');
     if (plot.csv.length > 1) {
       // Two curve sets: left and right, a moment apart so the browser accepts both.
       downloadUrl(csvUrl(plot.csv[0]), `${base}_L.csv`);
@@ -83,7 +86,7 @@ export default function PlotView({ plot, plotInfo }) {
             </IconButton>
           </Tooltip>
           <Tooltip title="Download plot as PNG">
-            <IconButton size="small" aria-label="Download plot as PNG" onClick={() => downloadUrl(pngUrl, `${base}.png`)} sx={buttonSx}>
+            <IconButton size="small" aria-label="Download plot as PNG" onClick={() => { onUse('plot_download'); downloadUrl(pngUrl, `${base}.png`); }} sx={buttonSx}>
               <Download fontSize="small" />
             </IconButton>
           </Tooltip>

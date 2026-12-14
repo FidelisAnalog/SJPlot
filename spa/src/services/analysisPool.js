@@ -98,6 +98,11 @@ export function startAnalysisPool() {
   for (let n = 0; n < POOL_SIZE; n += 1) addWorker();
 }
 
+/** How many workers the pool has: 0 when files are being analyzed on the page's own Python. */
+export function workersInUse() {
+  return members.length;
+}
+
 /**
  * Analyze one file, on a worker if there is one. Files are taken in the order they are asked for.
  * @param {File} file The WAV file.

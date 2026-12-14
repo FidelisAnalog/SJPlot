@@ -8,6 +8,7 @@ import AdvancedForm from './AdvancedForm.jsx';
 import PlotView from './PlotView.jsx';
 import { DEFAULT_PLOT_INFO, engineRecordingType } from '../config/testRecords.js';
 import { analyzeFile, drawStandardPlot } from '../services/pyBridge.js';
+import { errorKind, newRunId, track } from '../services/analytics.js';
 
 const ONLY_WAV = 'Only WAV files are supported.\n\nFor measurement accuracy, this tool requires uncompressed WAV audio files.';
 
@@ -82,6 +83,7 @@ export default function StandardAdvanced({ mode, active, settings, onSettings, s
   const [file1, setFile1] = useState(null);
   const linkNote = link.note;
   const [plot, setPlot] = useState(null);
+  const [plotRun, setPlotRun] = useState(null); // what the plot's run was, for usage tracking
   const [error, setError] = useState(null); // { message, traceback }
 
   const chooseFile = useCallback((index) => (chosen) => {
@@ -112,6 +114,19 @@ export default function StandardAdvanced({ mode, active, settings, onSettings, s
     }
     const request = mode === 'standard' ? standardRequest(settings, file0) : advancedRequest(settings, file0, file1);
     const started = performance.now();
+    // Usage tracking: everything about the run, on one event when it starts and one when it ends.
+    const run = {
+      run_id: newRunId(), mode, test_record: settings.testRecord,
+      // Advanced sets the RIAA filters by hand, so it has no recording type of the records table's.
+      recording_type: mode === 'standard' ? engineRecordingType(settings.recordingType) : 'custom',
+      plot_style: settings.plotStyle,
+      file_source: link.file && file0 === link.file ? 'link' : 'upload',
+      file_count: request.files.length,
+      norm_mode: mode === 'advanced' && settings.normMode === 'absolute' ? 'absolute' : 'relative',
+      start_f: request.settings.start_f, end_f: request.settings.end_f,
+    };
+    const duration = () => Math.round(performance.now() - started);
+    track('analysis_start', run);
     status.begin();
     try {
       const results = [];
@@ -119,12 +134,21 @@ export default function StandardAdvanced({ mode, active, settings, onSettings, s
         results.push(...await analyzeFile(file.bytes, file.settings));
       }
       setPlot(await drawStandardPlot(results, request.settings));
+      setPlotRun(run);
       status.done(`Analysis complete (${((performance.now() - started) / 1000).toFixed(1)} s)`);
+      track('analysis_finish', { ...run, outcome: 'ok', duration_ms: duration(), sample_rate: results[0]?.sample_rate });
     } catch (e) {
       status.failed('Analysis failed');
       setError({ message: String(e?.message || e), traceback: e?.traceback || '' });
+      track('analysis_finish', { ...run, outcome: 'error', error_kind: errorKind(e), duration_ms: duration() });
     }
-  }, [mode, settings, file0, file1, status]);
+  }, [mode, settings, file0, file1, status, link.file]);
+
+  // The plot was copied or downloaded, or its CSV was.
+  const plotUsed = (event) => plotRun && track(event, {
+    run_id: plotRun.run_id, mode: plotRun.mode, plot_style: plotRun.plot_style,
+    test_record: plotRun.test_record, recording_type: plotRun.recording_type,
+  });
 
   const { processing, pyReady } = status;
 
@@ -159,7 +183,7 @@ export default function StandardAdvanced({ mode, active, settings, onSettings, s
 
       {/* Drawn only while this tab is the one showing: two of matplotlib's drawings in the page at
           once would share element ids. The plot itself is kept, and is back when the tab is. */}
-      {active && <PlotView plot={plot} plotInfo={settings.plotInfo} />}
+      {active && <PlotView plot={plot} plotInfo={settings.plotInfo} onUse={plotUsed} />}
     </Box>
   );
 }
