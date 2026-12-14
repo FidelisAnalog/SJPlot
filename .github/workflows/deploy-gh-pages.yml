@@ -1,17 +1,11 @@
 name: Deploy to GitHub Pages
 
+# No longer runs on a push. main's SJPlot.py is now the engine of the page on myhi.fi, and today's
+# sjplot.com/online cannot run it. sjplot.com keeps serving what is already on the gh-pages branch
+# (the page and the 18.7.0 engine) until it is pointed at myhi.fi.
+#
+# DO NOT START THIS BY HAND: it would put the new engine under the old page and break it.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'index.html'
-      - 'SJPlot.py'
-      - 'CNAME'
-      - 'online/**'
-      - '.github/workflows/deploy-gh-pages.yml'
-
-  # Allow manual trigger
   workflow_dispatch:
 
 permissions:

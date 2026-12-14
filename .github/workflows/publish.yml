@@ -1,16 +1,16 @@
-name: Publish trial to site
+name: Publish to site
 
-# TRIAL. On every push to the trial branch: build the page's script and open (or update) one
-# pull request in the site repo with the script and the engine it runs. The pull request merges
-# itself once the site's checks pass. If the site already has this exact build, nothing happens.
-# The site's page that mounts the app (tools/sjplot.md) lives in the site repo and is not touched
-# from here.
+# On every push to main: build the page's script and open (or update) one pull request in the site
+# repo with the script and the engine it runs. The pull request is merged by hand. If the site
+# already has this exact build, nothing happens. The site's page that mounts the app
+# (tools/sjplot.md) lives in the site repo and is not touched from here.
 #
 # The engine published is this branch's root SJPlot.py.
 
 on:
   push:
-    branches: [engine-for-myhifi-page]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
       tool: sjplot
       target_repo: FidelisAnalog/Documentation
       app_client_id: ${{ vars.PUBLISH_APP_CLIENT_ID }}
-      source_ref: engine-for-myhifi-page
+      source_ref: main
       runtime: node
       working_directory: spa
       build: |
@@ -31,6 +31,6 @@ jobs:
       files: |
         spa/dist/embed/sjplot.js => assets/tools/sjplot/sjplot.js
         SJPlot.py => assets/tools/sjplot/python/SJPlot.py
-      merge: auto
+      merge: manual
     secrets:
       app_private_key: ${{ secrets.PUBLISH_APP_PRIVATE_KEY }}
