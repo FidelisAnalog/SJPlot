@@ -46,8 +46,8 @@ A curve is its own list of frequencies and its levels:
 
     {"f": [...], "db": [...]}
 
-The four curves of one sweep never share a frequency list: the harmonics stop earlier
-than the response.
+The four curves of one sweep never share a frequency list: the harmonics start later and
+stop earlier than the response.
 
 A measurement is one sweep's four curves, by name, with what is known about the file.
 It is plain data that can be written as JSON:
@@ -61,6 +61,11 @@ It is plain data that can be written as JSON:
      "h3":        a curve, the 3rd harmonic}
 
 Its curves are as analyzed: before smoothing and before normalizing.
+
+Two more shapes are a measurement with a little added. A finished measurement, from
+trim_smooth_normalize, has its curves trimmed, smoothed and normalized, plus "level" and
+"own_level". A comparison item, which draw_comparison takes, is a finished measurement plus
+"color" and "show".
 """
 
 from scipy.signal import sosfiltfilt, iirfilter, lfilter, resample, hilbert, butter
@@ -746,11 +751,11 @@ BANDS = (
 #   average_by_frequency  the windows that landed on each frequency are averaged
 # The harmonics at a band's first points are read from the band below (HARMONIC_CLEAR_LINE).
 
-# The window is tapered: its middle quarter carries 79% of its weight. Placed back-to-back,
-# windows would look hard at a quarter of the audio and barely at the rest, and a point's
-# value would depend on where the cut happened to start. So the windows overlap: a new one
-# starts every 1/WINDOWS_PER_LENGTH of a window length. At 4 every part of the audio is
-# weighed alike, to within 6%.
+# The window is tapered: its middle quarter carries 79% of its weight, counting each weight
+# by its size. Placed back-to-back, windows would look hard at a quarter of the audio and
+# barely at the rest, and a point's value would depend on where the cut happened to start.
+# So the windows overlap: a new one starts every 1/WINDOWS_PER_LENGTH of a window length.
+# At 4 the windows' weights add up alike at every part of the audio, to within 6.5%.
 WINDOWS_PER_LENGTH = 4
 SAMPLES_AT_ONCE = 1 << 20       # windows are transformed this many samples at a time
 
@@ -816,7 +821,8 @@ def measure_windows(sweep, Fs, step, first=0, last=None):
     that. Window starts are counted from the sweep's own first sample, so the same windows
     come out whatever part is asked for. For each window: its strongest line, that line's
     level, the other channel's level at the same line, and the levels of the 2nd and 3rd
-    harmonics (the strongest line within two of twice, and of three times, the strongest line).
+    harmonics (the strongest of four lines at twice, and at three times, the strongest line:
+    from two lines below that place to one above).
     Nothing is left out and nothing is averaged here.
 
     The windows are transformed many at a time. Each window's numbers are the same as when
@@ -1091,7 +1097,7 @@ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
 def analysis_steps(source, file_settings=None):
     """
     Read a file, find its sweeps, and analyze each: as a sequence that names each step
-    just before doing it, so that a page can show where the work has got to.
+    just before doing it, so that a page can show how far the work has gotten.
 
     It is a generator. Each value it gives is a step's name, to show as it is; what it
     returns at the end is the list of measurements. It lets go of the file's bytes once
@@ -1673,7 +1679,7 @@ DB_ROOM = 2                 # dB left clear under the lowest point drawn and ove
 LEFT_AXIS_FLOOR = -30       # the left axis of a dual-axis plot always reaches down at least this far
 RESPONSE_PLOT_DB = 5        # a plot of the response alone runs from minus this to plus this
 # The top of a dual-axis plot's left axis when no sweep has crosstalk, by how high the
-# response peaks above its level at the normalize frequency: under 0.5 dB, +2 dB; and so on.
+# response peaks above 0 dB, the level normalizing set: under 0.5 dB, +2 dB; and so on.
 # From the last step up it is the first whole dB that leaves at least 1 dB over the peak.
 TOPS_WITHOUT_CROSSTALK = ((0.5, 2), (2, 3), (4, 5), (7, 7))
 
@@ -1715,7 +1721,9 @@ def dual_axis_range(left, right, sweeps):
 
     Right axis. The left one times a factor: 0 dB is then at the same height on both, and
     the left is not moved to bring that about. The factor is what puts the lowest harmonic
-    point DB_ROOM clear of the bottom.
+    point DB_ROOM clear of the bottom, unless the highest harmonic point would then come
+    within DB_ROOM of the top: then it is what puts that point DB_ROOM under the top. With
+    no harmonic points it is 1.
     """
     peak = max(_levels(sweeps, "response"))
     crosstalk = _levels(sweeps, "crosstalk")

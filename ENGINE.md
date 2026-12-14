@@ -1,45 +1,93 @@
 # Calling the SJPlot engine
 
 `SJPlot.py` is one file. Import it and call it; importing runs nothing, and it keeps
-nothing between calls. It needs numpy and scipy. Drawing also needs matplotlib.
+nothing between calls. It needs numpy and scipy. Drawing also needs matplotlib, which is
+imported only inside the drawing functions.
 
 Settings are dicts, or the same thing as JSON text. Anything left out takes the default
-in `FILE_DEFAULTS` (per file) or `SETTINGS_DEFAULTS` (finishing and drawing), both near
-the top of `SJPlot.py`.
+in `FILE_DEFAULTS` (per file) or `SETTINGS_DEFAULTS` (trimming, smoothing, normalizing and
+drawing), both near the top of `SJPlot.py`.
 
-## Analyse a recording and draw it
+## Analyze a recording and draw it
 
 ```python
 import SJPlot
 
-# A full recording of a test record's sweep bands: the sweeps are found and cut.
-results = SJPlot.analyse_file("recording.wav", {
-    "kind": "recording",       # "sweep" if the file is one sweep, already cut
-    "test_record": "STR100",   # needed to find the sweeps; also applies that record's correction
-    "riaa_mode": 3,            # which RIAA filter to apply: 0 none, 1 bass, 2 treble, 3 both
-    "riaa_inverse": True,      # apply the inverse of that filter instead
+measurements = SJPlot.analyze_file("recording.wav", {
+    "test_record": "STR100",            # the record, as the records table names it
+    "recording_type": "without_riaa",   # or "with_riaa": the RIAA settings come from the record's row
 })
-# -> two Results, left then right. A "sweep" file gives one.
+# -> one measurement for each sweep found in the file. A recording of a record's left and
+#    right sweeps gives two, left then right.
 
-out = SJPlot.standard_plot(results, {
+out = SJPlot.standard_plot(measurements, {
     "plot_info": "Cart / Load / Record",
     "plot_style": "dual_axis_zoom",   # or "single", or "dual_axis"
-    "end_f": 20000,
+    "end_f": "record",                # the record's own end frequency; or a number, or None
     "normalize_mode": "balance",
 })
 open("plot.png", "wb").write(out["png"])
-out["csv"]          # one CSV text per Result
-out["plus_minus"]   # one [plus, minus] dB pair per Result, both given as positive numbers:
+out["csv"]          # one CSV text per measurement
+out["plus_minus"]   # one [plus, minus] dB pair per measurement, both given as positive numbers:
                     # the response's highest and lowest points inside start_f..end_f,
-                    # measured from its value at the normalise frequency (default 1000 Hz)
+                    # measured from its value at the normalize frequency (default 1000 Hz)
 out["svg"]          # the same figure as a vector drawing
 ```
 
 `source` can be a path, the file's bytes, or an open file.
 
-Test records: `STR100`, `TRS1007`, `TRS1005`, `STR120`, `STR130`, `STR170`, `QR2009`,
-`QR2010`, `XG7001`, `XG7002`, `XG7005`, `DIN45543`, `SFC-TR100`, `ИЗМ33С0327`,
-`ORTOFON-FLOKASON`.
+The standard plot takes one or two measurements. Given more, it draws the first two.
+
+### A file's settings
+
+| Setting | Default | What it is |
+|---|---|---|
+| `test_record` | `""` | The record, as the records table names it. It gives the record's own correction and its end frequency, and, with a recording type, the RIAA settings. |
+| `recording_type` | `None` | `"with_riaa"` or `"without_riaa"`: take the RIAA settings from the record's row. `None`: use `riaa_mode` and `riaa_inverse` as given. |
+| `riaa_mode` | `0` | Which RIAA filter to apply: 0 none, 1 bass, 2 treble, 3 both. |
+| `riaa_inverse` | `False` | Apply the inverse of that filter. |
+| `id` | `None` | The caller's own id for the file. It ties a recording's left and right together. |
+| `label` | `""` | Shown in a comparison's legend. |
+| `name` | `""` | The file's name. |
+
+### The steps for one file
+
+Every file takes one path, and no setting chooses another:
+
+1. `read_wav(source)` reads the WAV file.
+2. `resample_and_equalize(audio, rate, file_settings)` resamples a file below 96 kHz to
+   96 kHz, then applies the RIAA filters and the record's own filter, on the whole file.
+   The filters exist for 96 kHz only, so a file above 96 kHz can be run only with no RIAA
+   filter and no record filter; asking for one stops with an error.
+3. `extract_sweeps(audio, rate)` finds the sweeps and cuts them out. See "How the sweeps
+   are found".
+4. `analyze_sweep(sweep, rate, file_settings, sample_rate)` turns each sweep into one
+   measurement. See "How a sweep is analyzed".
+
+`analyze_file` runs those straight through. `analysis_steps(source, file_settings)` is the
+same sequence as a generator: each value it gives is a step's name, just before the step is
+done ("Reading file", "Resampling to 96 kHz", "Finding sweeps", "Analyzing left",
+"Analyzing right", or "Analyzing" for a sweep with no left or right), and what it returns at
+the end is the list of measurements. A page uses it to show how far the work has gotten.
+
+### Test records
+
+Everything particular to a record is one row of `RECORDS`: its name as shown, its RIAA
+settings for a recording made with and without a RIAA stage, its end frequency, and its own
+correction if it has one, applied either to the whole file before the sweeps are found
+(`signal_filter`) or to each curve after the analysis (`curve_correction`).
+`record_names()` gives the list for a page to show.
+
+The records: `STR100`, `TRS1007`, `TRS1005`, `ORTOFON-FLOKASON`, `STR120`, `STR130`,
+`STR170`, `QR2009`, `QR2010`, `XG7001`, `XG7002`, `XG7005`, `DIN45543`, `SFC-TR100`.
+
+A record is not needed to find the sweeps, and a file can be analyzed with none: it then
+gets no correction, and `end_f` cannot be `"record"`. A record's name is matched whatever
+its capitals.
+
+Three records have processing of their own. `STR100`: each curve is corrected by 6.02 dB
+per octave from 40 to 500 Hz, the record's constant-velocity section. `XG7001`: the
+record's own bass filter, on the whole file. `ORTOFON-FLOKASON`: below.
 
 `ORTOFON-FLOKASON`, shown as "Ortofon (flokason)", is an Ortofon test record whose sweep runs
 from 800 Hz to 20 kHz. It was cut with the compensation running at half speed, so its bass
@@ -51,20 +99,27 @@ own filter alone. The coefficients are for 96 kHz.
 
 ## The numbers
 
-A Result holds four curves as analysed, before smoothing and normalising:
-`response`, `crosstalk`, `h2`, `h3`, each `{"f": [...], "db": [...]}`. Each curve has its
-own frequency list. The harmonic lists stop earlier than the response's: a harmonic has to
-fit under half the sample rate, so at 96 kHz the 2nd harmonic ends at 23.8 kHz and the 3rd
-at 15.9 kHz. A mono file has an empty `crosstalk`. To read a level at a frequency, take the
-nearest point on that curve's own list. The levels in a Result
-are raw and uncalibrated (around 200 dB); only finished curves are meaningful as dB
-against the normalise point.
+A measurement is one sweep's four curves, as analyzed, before smoothing and normalizing:
+`response`, `crosstalk`, `h2`, `h3`, each `{"f": [...], "db": [...]}`. With them it carries
+what is known about the file and the sweep: `id`, `label`, `file_name`, `channel` (`"L"`,
+`"R"`, or `None` when the file holds a single sweep and nothing says which it is),
+`sample_rate` (the file's own), `test_record`, `number` (its place among the file's sweeps),
+`start_time` and `end_time` (where in the file it was found, in seconds), and
+`first_frequency` and `last_frequency` (the tone's frequency at its two ends). It is plain
+data and can be written as JSON.
 
-`SJPlot.finish_all(results, settings)` gives the curves as plotted, in this order: cut to
-`start_f`..`end_f`, then smoothed, then normalised. The cut comes first so that points
-outside the range cannot shape the smoothed curve. The analysis files anything that is not
-the sweep (a click before it, noise after it) as a point at whatever frequency it peaks at,
-so a Result can hold stray points beyond the sweep's own range; set `end_f` to keep them out.
+Each curve has its own frequency list. The harmonic lists stop earlier than the response's:
+a harmonic has to fit under half the sample rate, so at 96 kHz the 2nd harmonic ends at
+23.8 kHz and the 3rd at 15.9 kHz. They also start later, at 35 Hz (see "The harmonics at a
+band's first points"). A mono file has an empty `crosstalk`. To read a level at a frequency,
+take the nearest point on that curve's own list. The levels in a measurement are raw and
+uncalibrated: the samples are used as the file holds them, so the size of the numbers goes
+with the file's sample format (around 200 dB for a 24-bit file). Only finished curves are
+meaningful as dB against the normalize point.
+
+`SJPlot.trim_smooth_normalize(measurements, settings)` gives the curves as plotted, in this
+order: trimmed to `start_f`..`end_f`, then smoothed, then normalized. The trim comes first so
+that points outside the range cannot shape the smoothed curve.
 
 If the `normalize` frequency lies outside the range, the level is read from the whole
 curve.
@@ -72,31 +127,68 @@ curve.
 `smoothing` is the amount of smoothing as a fraction of an octave, default 1/24; larger is
 heavier, and `None` or 0 is none. See "How a curve is smoothed" below.
 
-Normalising modes (`normalize_mode`):
+Normalizing modes (`normalize_mode`):
 
-- `balance`: a recording's left response sets the level for both of its channels.
+- `balance`: a recording's left response sets the level for both of its channels, so the
+  right keeps its level against the left. A left and a right are one recording when they
+  have the same `id`, so give each file its own.
 - `same_point`: every response reads 0 dB at the `normalize` frequency.
-- `reference`: the Result at index `reference` sets the level for all.
+- `reference`: the measurement at index `reference` sets the level for all.
 
-Each finished result carries `level`, the number that was subtracted from its curves, and
-`own_level`, the number that would have been subtracted had it set its level by itself.
+Each finished measurement carries `level`, the number that was subtracted from its curves,
+and `own_level`, the number that would have been subtracted had it set its level by itself.
 The page's Explorer uses the two in `balance`: when a recording's left is not shown, it
 moves the right by their difference, so the right sits at 0 dB itself, without asking the
 engine again.
 
+`csv_text(finished)` gives one finished measurement as CSV text, with the columns Frequency,
+Amplitude, Crosstalk, 2nd Harmonic, 3rd Harmonic. Every value is on the row of the frequency
+it was measured at, with a blank where a curve has no point there. Frequencies are whole
+numbers and levels have two decimals; a level that rounds to zero is written 0.00.
+
+### The plot's settings
+
+| Setting | Default | What it is |
+|---|---|---|
+| `plot_info` | `"Cart / Load / Record"` | The title. |
+| `equip_info` | `"Arm -> Phonostage -> ADC"` | The footer, at the left. |
+| `author` | `""` | The footer, at the right. |
+| `plot_style` | `"dual_axis_zoom"` | The standard plot's style: see "The standard plot's three styles". |
+| `round_level` | `1` | Decimals in the +/- dB figures. |
+| `normalize` | `1000` | The frequency set to 0 dB. |
+| `normalize_mode` | `"balance"` | `"balance"`, `"same_point"` or `"reference"`. |
+| `reference` | `0` | For `"reference"`: which measurement sets the level. |
+| `start_f`, `end_f` | `None` | The frequency range. `None` is all of the curve. `end_f` may be `"record"`: the end frequency of the first measurement's record. |
+| `smoothing` | `1/24` | The smoothing, as a fraction of an octave. `None` or 0 is none. |
+| `smoothing_order` | `3` | The smoothing filter's order. |
+| `view` | `None` | The comparison image only: the region to draw. |
+
+`end_f` as `"record"` is worked out by `standard_plot` and `trim_smooth_normalize`. The
+comparison's functions and `draw_standard` take a number or `None`.
+
+`standard_plot`, `comparison_plot`, `draw_standard` and `draw_comparison` also take `now`,
+the date and time for the stamp in the plot's corner (the current time if not given), and
+`stamp`, the stamp's whole text in place of the usual one.
+
 ## Comparing several
 
 ```python
-items = SJPlot.finish_all(results_a + results_b, {"normalize_mode": "same_point"})
+items = SJPlot.trim_smooth_normalize(measurements_a + measurements_b, {"normalize_mode": "same_point"})
 for number, item in enumerate(items):
-    item["colour"] = number                    # matplotlib's default colour of that number
+    item["color"] = number                     # matplotlib's default color of that number
     item["show"] = ["response"]                # any of response, crosstalk, h2, h3
 png = SJPlot.comparison_plot(items, {"plot_info": "A against B"})["png"]
 ```
 
 Give each file its own `"id"` and a `"label"` in its file settings; the label is what the
-legend shows. In the legend a crosstalk or harmonic line reads `label xtalk`, `label 2h`,
-`label 3h`.
+legend shows (without one, the file's name, and without that, "Curve 1" and so on). When
+both channels of one recording are in the list, "L" or "R" is added to the label, and in
+`reference` mode the reference is marked "(ref)" (`comparison_labels`). The legend has one
+entry per curve set, on the first of its curves that is drawn, so a set shown without its
+response reads `label xtalk`, `label 2h` or `label 3h`.
+
+`"color"` left out is 0, and the eleventh color repeats the first. `"show"` left out is the
+response alone. A curve with no points is not drawn.
 
 The legend is under the plot, below the axis label, and lists the curve sets in the order
 given, reading across each row. It is never wider than the plot: it takes as many columns
@@ -116,14 +208,67 @@ range is zoomed. The normalize marker is drawn where it falls and never moves a 
 
 ## Errors
 
-Problems with a file are raised as `ValueError` with a plain sentence, for example when
-no pilot tone is found or the file is not a sweep.
+A problem is raised as `ValueError` with a plain sentence:
+
+- "No sweep was found in this file."
+- "RIAA and a record's own filter need a file at 96 kHz or below. This file is 192 kHz."
+- "Unknown test record", "Unknown recording type", "Unknown normalizing mode", "Unknown plot
+  style", each followed by the value given.
+- "The record's end frequency was asked for, and the record is not known."
+
+A file that is not a WAV file fails in `read_wav` with whatever scipy's reader says.
+
+## How the sweeps are found
+
+`find_sweeps(audio, rate)` finds the sweeps; `extract_sweeps` cuts them out and names them.
+No record is named and nothing is assumed about the layout: not where in the file a sweep
+is, what comes before it, where it starts or ends, or how long it is.
+
+A sweep is one tone whose frequency glides steadily one way. It is present for as long as
+the strongest thing in the recording is a tone that carries on from one moment to the next
+and keeps moving one way. No level is compared with an earlier level, so a dip or a rolloff
+in the cartridge's response cannot end a sweep.
+
+The parts, in the order they run:
+
+1. **`_track`: where the strongest tone is.** Once per 50 ms frame, for each channel: the
+   strongest tone, and how much stronger that channel is than the other at that tone. Below
+   150 Hz a 50 ms frame cannot tell the frequency, so the tone is read again there on a copy
+   of the audio at 1/16 of the rate, in 200 ms frames.
+2. **`_stretches`: the stretches that are a sweep.** The stretches of a channel's track
+   that carry on from frame to frame (moving less than 0.12 octave between frames) and keep
+   moving one way (at least 0.03 octave a second). A running median over 5 frames keeps a
+   tick from breaking the track. A sweep lasts at least 3 seconds and covers at least an
+   octave.
+3. **`_scan_outward`: how far each end reaches.** From just inside each end of a stretch,
+   step outward in frames sized to the tone (8 cycles long, 10 ms at least), for as long as
+   the strongest thing in the frame is where the tone should be. The tone is gone for good
+   when it has not been seen for 0.3 seconds or 3 frames, whichever is longer.
+4. **`_place_edge`: the start and the end themselves.** Inside the last frame the tone was
+   seen in, the edge is put where the level in the tone's own band crosses halfway, in dB,
+   between the tone and the noise beside it, so it scales with the recording's own noise
+   floor. If the level never changes by 20 dB there (a sweep that fades into noise), the
+   edge is where the tone stopped being the strongest thing. A sweep that reaches the
+   file's edge takes the file's own first or last sample.
+
+A stretch that is more than 6 dB weaker than the other channel at its tone is that channel's
+sweep heard faintly here: it is the other channel's crosstalk and is not a sweep of its own.
+
+`extract_sweeps` then gives each sweep its audio: the channel that carries it as its signal
+and, in a stereo file, the other channel over the same stretch as its crosstalk. Left and
+right are named, by which channel carries the sweep, only when the file holds more than one
+sweep; nothing in a file with a single sweep says which it is. Sweeps are numbered in time
+order, and a file's one left is put before its one right. A file with no sweep stops with
+"No sweep was found in this file."
+
+Each sweep also carries `track`, where the tone is along the sweep as the finder read it,
+which the analysis uses to walk each band only where the tone is in it.
+
+The numbers above are the constants at the top of the engine's section "Finding the sweeps"
+(`TRACK_FRAME_S`, `TRACK_LINK_OCTAVES`, `SWEEP_MIN_S`, `SCAN_CYCLES`, `EDGE_STEP_DB`,
+`CROSSTALK_MARGIN_DB` and the rest), each with a line saying what it is.
 
 ## How a sweep is analyzed
-
-This section describes the analysis as it is in the engine now (`SJPlot.py`, the section
-"The analysis"). The sections above still use function names from before the engine was
-restructured.
 
 ### What a point on a curve is
 
@@ -154,10 +299,12 @@ that frequency (the 2nd and 3rd harmonic).
 
 2. **`measure_windows`: measure every window, overlapped 4 to 1.** A new window starts
    every quarter of a window length (`WINDOWS_PER_LENGTH`). The window is tapered so that
-   its middle quarter carries 79% of its weight. Placed back-to-back, windows look hard at
-   about a quarter of the audio and barely at the rest; a point is then the average of a
-   few spot checks, and its value depends on where the cut of the sweep happens to start.
-   At 4 to 1 every part of the audio is weighed alike, to within 6%. The windows are
+   its middle quarter carries 79% of its weight, counting each weight by its size (the
+   window has small negative weights toward its ends). Placed back-to-back, windows look
+   hard at about a quarter of the audio and barely at the rest; a point is then the average
+   of a few spot checks, and its value depends on where the cut of the sweep happens to
+   start. At 4 to 1 the windows' weights add up alike at every part of the audio, to within
+   6.5%. The windows are
    transformed many at a time (`SAMPLES_AT_ONCE`), as a view of the audio taken block by
    block; each window's numbers are the same as when it is transformed alone.
 
@@ -221,8 +368,8 @@ different audio; the largest is 0.21 dB. The overlap and the rules need each oth
 the rules alone 184 response points still differ, and with the overlap alone more points
 differ than before, because every tick and dropout is then seen.
 
-Other overlaps were measured. At 5 to 1 the audio is weighed exactly evenly; it did no
-better than 4 to 1. At 8 to 1 the ordinary difference between the two cuts halves again
+Other overlaps were measured. At 5 to 1 the windows' weights add up exactly evenly; it did
+no better than 4 to 1. At 8 to 1 the ordinary difference between the two cuts halves again
 on the harmonics, the points that are far apart hardly change, and the analysis takes
 about twice as long.
 
@@ -244,9 +391,11 @@ sizes are 32-bit; the view is taken block by block.
 
 `tests/check_curves.py compare RECORDINGS` runs a set of recordings through the engine and
 lists every point that differs from a saved set of curves (`--over 0.05` to judge by a
-line on the plotted response). With `WINDOWS_PER_LENGTH` set to 1, `band_stretch` made to
-return the whole sweep and `drop_outlier_windows` made to return its rows untouched, the
-engine gives the curves of the analysis before this work, to the last digit.
+line on the plotted response). When this work was done, the engine with
+`WINDOWS_PER_LENGTH` set to 1, `band_stretch` made to return the whole sweep and
+`drop_outlier_windows` made to return its rows untouched gave the curves of the analysis
+before it, to the last digit. That no longer holds for the harmonic curves: the rule for a
+band's first points came later and those three switches do not undo it.
 
 ## How a curve is smoothed
 
@@ -284,9 +433,10 @@ narrower than 4 points went. Four points are 20 Hz wide at the bottom, 80 Hz wid
 ripple 1/12 octave wide put all along a flat curve came out of the standard setting at 34
 to 44% of its size from 20 Hz to 5 kHz and untouched above 10 kHz. At the heavier
 settings a smooth bass rise was bent by more than 1 dB, which is why everything below
-1 kHz used to be hidden there. Run along log frequency, the same ripple keeps 82 to 97%
-of its size everywhere, a smooth curve of known shape is changed by 0.08 dB at most at
-any setting, and nothing is hidden.
+1 kHz used to be hidden there. Run along log frequency, with the setting as it first was
+(next paragraph), the same ripple kept 82 to 97% of its size everywhere, a smooth curve of
+known shape was changed by 0.08 dB at most at any setting, and nothing was hidden. At
+today's 1/24 that ripple keeps about 62 to 96% of its size, least from 5 to 10 kHz.
 
 When the filter was first moved to log frequency its setting was the ripple it cut to
 half, and 1/24 was chosen as the old width (400 Hz) at 14 kHz. That acted like an average
@@ -335,13 +485,16 @@ Top to bottom in the section:
 - **Curves.** `draw_curve_set` draws the curves of one curve set onto the axes it is given,
   with the colors and line styles it is given. The standard plot and the comparison both
   draw with it.
-- **The standard plot.** Its dB ranges (below); the three kinds of plot, `single_plot`,
-  `dual_axis_plot` and `response_plot`; `draw_standard`, which picks them by style and adds
-  the +/- dB boxes and what every plot has.
+- **The standard plot.** `draw_standard_curves` and `draw_standard_legend`; its dB ranges
+  (below: `single_plot_range`, `response_range`, `dual_axis_range`); the three kinds of
+  plot, `single_plot`, `dual_axis_plot` and `response_plot`; `draw_plus_minus_boxes`;
+  `draw_standard`, which picks the plots by style and adds the +/- dB boxes and what every
+  plot has.
 - **The comparison.** `draw_comparison` keeps what is its own: any number of curve sets,
-  each in one color; the second dB axis only when harmonics are drawn with a response; the
-  region the page sends (`view`); the legend under the plot; the smoothing fraction beside
-  the SJ mark.
+  each in one color (`comparison_labels`, `shown_curves`); the second dB axis only when
+  harmonics are drawn with a response; the region the page sends (`view`); the legend under
+  the plot (`draw_comparison_legend`); the smoothing fraction beside the SJ mark
+  (`draw_smoothing_fraction`).
 - **Saving.** `figure_png`, `figure_svg`; `standard_plot` and `comparison_plot` draw and save.
 
 ### The standard plot's dB ranges
@@ -357,13 +510,15 @@ a taller range, so its plot is more compressed; that cannot be avoided.
   point (`DB_ROOM`). Bottom: 2 dB under the lowest crosstalk point, and never above -30 dB
   (`LEFT_AXIS_FLOOR`): the left scale always shows at least 30 dB. When no sweep has
   crosstalk (mono files) the bottom is -30 dB and the top goes by how high the response
-  peaks above its level at the normalize frequency: under 0.5 dB, +2 dB; under 2 dB, +3;
+  peaks above 0 dB, the level normalizing set: under 0.5 dB, +2 dB; under 2 dB, +3;
   under 4 dB, +5; under 7 dB, +7 (`TOPS_WITHOUT_CROSSTALK`); from 7 dB up, the first whole
   dB that leaves at least 1 dB over the peak.
 - **A dual-axis plot, right axis.** The left axis times one factor. 0 dB is then at the same
   height on both axes, which is what keeps the two sets of curves readable against each
   other, and the left axis is not moved to bring it about. The factor is the one that puts
-  the lowest harmonic point 2 dB clear of the bottom.
+  the lowest harmonic point 2 dB clear of the bottom, unless the highest harmonic point
+  would then come within 2 dB of the top; then it is the one that puts that point 2 dB
+  under the top. With no harmonic points the factor is 1.
 - **A plot of the response alone** (`response_range`). -5 to +5 dB. When a response passes
   one end, only that end moves: to the curve and half a dB more, or a whole dB more once
   the plot is over 20 dB tall.
@@ -378,8 +533,10 @@ range to matplotlib, and only the first of two sweeps was looked at when a file 
 a second curve could run off the plot.
 
 The comparison's ranges are the page's: it sends the dB range that is on screen (`view`).
-Given none, the main axis is +/-5 dB, or fitted when a response goes outside that or
-crosstalk is drawn, and `align_yaxis` brings 0 dB to the same height on both axes.
+Given none, the main axis is +/-5 dB, or left to matplotlib's own fit when a response goes
+outside that, when crosstalk is drawn, or when harmonics are drawn with no response; and
+`align_yaxis` brings 0 dB to the same height on both axes. Given a `view` with `y` and no
+`y2`, the right axis is matplotlib's own fit and 0 dB is not lined up.
 
 ### Checking a change
 
@@ -389,3 +546,6 @@ made-up curves that reach each branch of the drawing code) and compares each wit
 copy: the PNG by the pixel, the SVG as text. `list` names the cases. The saved copies are not
 in the repository; `save` makes a set from a folder of recordings. An image depends on the
 matplotlib that draws it, so a set saved on one computer says nothing about another.
+
+`python3 tests/check_records.py` checks the records table: each record's place in the list,
+its name as shown, its RIAA settings and its end frequency.
