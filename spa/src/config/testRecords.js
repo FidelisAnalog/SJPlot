@@ -16,12 +16,11 @@ export const engineRecordingType = (value) => RECORDING_TYPES.find((type) => typ
 /** A record the engine lists: the one given if it is among them, otherwise the first. */
 export const knownRecord = (value, records) => (records.some((record) => record.value === value) ? value : records[0]?.value ?? '');
 
+/** The standard plot's styles, most used first. value: the engine's name for the style. */
 export const PLOT_STYLES = [
-  { value: 1, label: 'Style 1 - Single Plot' },
-  { value: 2, label: 'Style 2 - Dual Y-Axis' },
-  { value: 3, label: 'Style 3 - Stacked Plots' },
-  { value: 4, label: 'Style 4 - Dual + Zoom' },
-  { value: 5, label: 'Style 5 - Minimal' },
+  { value: 'dual_axis_zoom', label: 'Dual Y-Axis + Zoom' },
+  { value: 'single', label: 'Single Plot' },
+  { value: 'dual_axis', label: 'Dual Y-Axis' },
 ];
 
 export const DEFAULT_PLOT_INFO = 'Cart / Load / Record';

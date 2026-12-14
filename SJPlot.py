@@ -24,7 +24,7 @@ Then, for a plot:
 
     trim_smooth_normalize(measurements, settings)   -> curves ready to draw: trimmed to the
                                                        range, then smoothed, then normalized
-    draw_standard(finished, settings)               -> figure (the five standard styles)
+    draw_standard(finished, settings)               -> figure (the standard plot, in one of three styles)
     draw_comparison(items, settings)                -> figure (several curve sets on one plot)
 
 Or in one call each: standard_plot(measurements, settings), comparison_plot(items, settings).
@@ -67,7 +67,6 @@ from scipy.signal import sosfiltfilt, iirfilter, lfilter, resample, hilbert, but
 from scipy.ndimage import uniform_filter1d, median_filter
 from scipy.io.wavfile import read
 from numpy.lib.stride_tricks import sliding_window_view, as_strided
-from itertools import chain
 from datetime import datetime
 import numpy as np
 import logging
@@ -104,7 +103,7 @@ SETTINGS_DEFAULTS = {
     "plot_info": "Cart / Load / Record",        # title
     "equip_info": "Arm -> Phonostage -> ADC",   # footer, left
     "author": "",                               # footer, right
-    "plot_style": 4,                            # 1 to 5
+    "plot_style": "dual_axis_zoom",             # one of PLOT_STYLES
     "round_level": 1,                           # decimals in the +/- dB box
     "normalize": 1000,                          # frequency set to 0 dB
     "normalize_mode": "balance",                # "balance", "same_point" or "reference"
@@ -115,11 +114,17 @@ SETTINGS_DEFAULTS = {
     "smoothing": 1/24,                          # smoothing, as a fraction of an octave: 1/24 is 1/24 octave
                                                 # smoothing; larger is heavier. None or 0: no smoothing
     "smoothing_order": 3,                       # the smoothing filter's order
-    "override_y_limit_value": None,             # two numbers for the y axis
     "view": None,                               # comparison image only: the region to draw, as
                                                 # {"x": [low Hz, high Hz], "y": [low dB, high dB],
                                                 #  "y2": [low dB, high dB]}; any of them may be left out
 }
+
+
+# The standard plot's styles, as "plot_style" names them:
+#   "dual_axis_zoom"  the response alone in an upper plot, above a dual-axis plot
+#   "single"          one plot: response, crosstalk and harmonics on one dB axis
+#   "dual_axis"       one plot: response and crosstalk on the left dB axis, harmonics on the right
+PLOT_STYLES = ("dual_axis_zoom", "single", "dual_axis")
 
 
 def _settings(given, defaults):
@@ -1413,25 +1418,92 @@ def csv_text(finished):
 
 # ---------------------------------------------------------------------------
 # Drawing. matplotlib is imported only inside these functions.
+#
+# How it is put together, in the order it is written below:
+#
+#   Figures                new_figure, right_axis
+#   What every plot has    draw_normalize_marker, draw_sj_mark, draw_grid, set_frequency_axis,
+#                          label_frequency_axis, draw_title, draw_footer, draw_stamp
+#   Curves                 draw_curve_set: one curve set's curves onto the axes it is given
+#   The standard plot      its dB ranges, each set here from the curves; single_plot,
+#                          dual_axis_plot and response_plot, the three kinds of plot;
+#                          draw_standard, which picks them by style
+#   The comparison         draw_comparison
+#   Saving                 figure_png, figure_svg; standard_plot and comparison_plot draw and save
+#
+# A figure is made directly, not through pyplot. Nothing keeps a list of open figures, so
+# nothing has to be closed and nothing is left behind when a draw fails. Every call is on a
+# named figure or a named axes.
 # ---------------------------------------------------------------------------
 
-def align_yaxis(ax1, ax2):
-    y_lims = np.array([ax.get_ylim() for ax in [ax1, ax2]])
+# matplotlib settings that a figure's axes are made with: small tick marks between the
+# numbered ones. They are on only while the axes are being made.
+AXES_SETTINGS = {"xtick.minor.visible": True, "ytick.minor.visible": True}
 
-    # force 0 to appear on both axes, comment if don't need
-    y_lims[:, 0] = y_lims[:, 0].clip(None, 0)
-    y_lims[:, 1] = y_lims[:, 1].clip(0, None)
 
-    # normalize both axes
-    y_mags = (y_lims[:,1] - y_lims[:,0]).reshape(len(y_lims),1)
-    y_lims_normalized = y_lims / y_mags
+def new_figure(rows, size, **more):
+    """
+    A figure with `rows` plots, one above the other.
 
-    # find combined range
-    y_new_lims_normalized = np.array([np.min(y_lims_normalized), np.max(y_lims_normalized)])
+    In:  rows - how many plots; size - (width, height) in inches;
+         more - passed on to matplotlib's subplots.
+    Out: the figure, and its axes: one axes when rows is 1, otherwise the axes from the top down.
+    """
+    import matplotlib
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
 
-    # denormalize combined range to get new axes
-    new_lim1, new_lim2 = y_new_lims_normalized * y_mags
-    return new_lim1, new_lim2
+    with matplotlib.rc_context(AXES_SETTINGS):
+        fig = Figure(figsize=size)
+        FigureCanvasAgg(fig)
+        axes = fig.subplots(rows, 1, **more)
+    return fig, axes
+
+
+def right_axis(ax):
+    """A second dB axis at the right of a plot, on the same frequency axis."""
+    import matplotlib
+
+    with matplotlib.rc_context(AXES_SETTINGS):
+        return ax.twinx()
+
+
+# --- What every plot has ---------------------------------------------------
+
+def draw_normalize_marker(ax, settings):
+    """
+    Mark the normalize frequency: a magenta line down the plot, or an x at 0 dB when every
+    curve reads 0 dB there ("same_point"). Nothing is drawn when the normalize frequency
+    lies outside start_f..end_f.
+    """
+    normalize = settings["normalize"]
+    if settings["start_f"] and normalize < int(settings["start_f"]):
+        return
+    if settings["end_f"] and normalize > int(settings["end_f"]):
+        return
+    if settings["normalize_mode"] == "same_point":
+        ax.plot(normalize, 0, marker = 'x', color = 'm')
+    else:
+        ax.axline((normalize, 0), (normalize, 1), color = 'm', lw = 1)
+
+
+# The SJ mark in a plot's upper right corner.
+SJ_MARK = {'color':'m','fontsize':25,'alpha':.4,'style':'oblique'}
+SJ_MARK_INSET = 0.03    # its distance from the corner, as a fraction of its font size
+
+
+def draw_sj_mark(ax):
+    from matplotlib.offsetbox import AnchoredText
+
+    ax.add_artist(AnchoredText('SJ', frameon=False, borderpad=0, pad=SJ_MARK_INSET,
+                               loc=1, prop=dict(SJ_MARK)))
+
+
+def draw_grid(ax):
+    """The grid: black lines at the numbered ticks, light gray ones between; and where the frequency ticks are."""
+    ax.grid(True, which="major", axis="both", ls="-", color="black")
+    ax.grid(True, which="minor", axis="both", ls="-", color="gainsboro")
+    ax.set_xticks([0,20,50,100,500,1000,5000,10000,20000,50000,100000])
 
 
 def format_freq(x, pos):
@@ -1445,23 +1517,55 @@ def format_freq(x, pos):
         return f'{x:.10g}'
 
 
-def _legend_handler():
-    """The legend entry that shows a blue line over a red one."""
-    import matplotlib.pyplot as plt
-    from matplotlib.legend_handler import HandlerBase
+def set_frequency_axis(ax, lowest, highest):
+    """
+    The frequency range of a plot: from the lowest to the highest frequency drawn, with a
+    margin each side of 5% of the width, and at least 0.02 of a decade.
+    """
+    if lowest > 0:  # Valid for log scale
+        log_low, log_high = np.log10(lowest), np.log10(highest)
+        margin = max(0.05 * (log_high - log_low), 0.02)
+        ax.set_xlim(10**(log_low - margin), 10**(log_high + margin))
 
-    class AnyObjectHandler(HandlerBase):
-        def create_artists(self, legend, orig_handle,
-                           x0, y0, width, height, fontsize, trans):
 
-            l1 = plt.Line2D([x0,y0+width], [0.7*height,0.7*height],
-                               color=orig_handle[0], linestyle=orig_handle[1])
+def label_frequency_axis(ax):
+    """
+    The numbers along the frequency axis: 50, 100, 1k, 20k. On a range narrow enough for
+    matplotlib to number the ticks in between as well, those are written the same way.
+    """
+    from matplotlib.ticker import FuncFormatter
 
-            l2 = plt.Line2D([x0,y0+width], [0.3*height,0.3*height],
-                               color=orig_handle[2], linestyle=orig_handle[3])
-            return [l1, l2]
+    ax.xaxis.set_major_formatter(FuncFormatter(format_freq))
+    xlim = ax.get_xlim()
+    if xlim[0] > 0:  # Avoid log(0)
+        decades = np.log10(xlim[1] / xlim[0])
+        minor_fmt = ax.xaxis.get_minor_formatter()
+        if hasattr(minor_fmt, 'minor_thresholds') and decades < minor_fmt.minor_thresholds[0]:
+            ax.xaxis.set_minor_formatter(FuncFormatter(format_freq))
 
-    return AnyObjectHandler
+
+def draw_title(ax, settings):
+    ax.set_title(settings["plot_info"] + "\n", fontsize=16)
+
+
+def draw_footer(fig, bottom_ax, settings, inches_below=0.6):
+    """
+    The line under the plot: the equipment at the left, the author at the right.
+
+    inches_below - how far under the bottom plot it goes.
+    """
+    from matplotlib.transforms import blended_transform_factory
+
+    # Placed across the figure, and down from the bottom plot, so that it keeps its place
+    # when the image is trimmed to what is drawn.
+    ax_height_inches = bottom_ax.get_position().height * fig.get_figheight()
+    y_in_axes_coords = -inches_below / ax_height_inches
+    trans = blended_transform_factory(fig.transFigure, bottom_ax.transAxes)
+
+    fig.text(0.125, y_in_axes_coords, settings["equip_info"], alpha=.75, fontsize=10,
+             ha='left', va='top', transform=trans)
+    fig.text(0.9, y_in_axes_coords, settings["author"], alpha=.75, fontsize=10,
+             ha='right', va='top', transform=trans)
 
 
 def stamp_text(now):
@@ -1470,446 +1574,275 @@ def stamp_text(now):
         now.strftime("%b %d, %Y %H:%M")
 
 
+def draw_stamp(fig, now=None, stamp=None):
+    """
+    now - the date and time for the stamp; the current time if not given.
+    stamp - the stamp's whole text, replacing the usual one.
+    """
+    if stamp is None:
+        stamp = stamp_text(now if now is not None else datetime.now())
+    fig.text(.17, .118, stamp, fontsize=6)
+
+
+# --- Curves ----------------------------------------------------------------
+
+CROSSTALK_DASHES = (0, (3, 1, 1, 1))
+
+
+def draw_curve_set(curve_set, axes, colors, lines, order=CURVE_NAMES, labels=None):
+    """
+    Draw the curves of one curve set.
+
+    In:  curve_set - a finished result: its four curves by name;
+         axes   - curve name -> the axes that curve goes on. A curve it does not name is not drawn;
+         colors - curve name -> color;
+         lines  - curve name -> how its line is drawn (matplotlib's line arguments);
+         order  - the curve names in the order they are drawn: a later line lies over an earlier one;
+         labels - curve name -> the name a legend gives it, if the legend is to find the lines itself.
+    Out: curve name -> the line drawn, in the order drawn.
+    """
+    drawn = {}
+    for name in order:
+        if name not in axes:
+            continue
+        named = {"label": labels[name]} if labels else {}
+        drawn[name], = axes[name].semilogx(curve_set[name]["f"], curve_set[name]["db"],
+                                           color=colors[name], **named, **lines[name])
+    return drawn
+
+
+# --- The standard plot -----------------------------------------------------
+
+# The first sweep is drawn in blues, the second in reds.
+STANDARD_COLORS = ({"response": '#0000ff', "crosstalk": '#0000ff', "h2": '#0080ff', "h3": '#00dfff'},
+                   {"response": '#ff0000', "crosstalk": '#ff0000', "h2": '#ff8000', "h3": '#ffdf00'})
+STANDARD_LINES = {"response": {}, "crosstalk": {"linestyle": CROSSTALK_DASHES},
+                  "h2": {"alpha": 1, "linewidth": 0.75}, "h3": {"alpha": 1, "linewidth": 0.75}}
+STANDARD_LABELS = {"response": 'Freq Response', "crosstalk": 'Crosstalk',
+                   "h2": '2ⁿᵈ Harmonic', "h3": '3ʳᵈ Harmonic'}
+# The order the curves are drawn in: the crosstalk last, over the harmonics.
+STANDARD_ORDER = ("response", "h2", "h3", "crosstalk")
+
+
+def draw_standard_curves(sweeps, axes):
+    """Each sweep's curves onto the axes given for them. Out: one {curve name: line} per sweep."""
+    return [draw_curve_set(sweep, axes, colors, STANDARD_LINES, STANDARD_ORDER, STANDARD_LABELS)
+            for sweep, colors in zip(sweeps, STANDARD_COLORS)]
+
+
+def _two_color_handler():
+    """How a legend draws an entry that stands for two sweeps: a blue line over a red one."""
+    from matplotlib.lines import Line2D
+    from matplotlib.legend_handler import HandlerBase
+
+    class TwoLines(HandlerBase):
+        def create_artists(self, legend, orig_handle,
+                           x0, y0, width, height, fontsize, trans):
+
+            l1 = Line2D([x0,y0+width], [0.7*height,0.7*height],
+                               color=orig_handle[0], linestyle=orig_handle[1])
+
+            l2 = Line2D([x0,y0+width], [0.3*height,0.3*height],
+                               color=orig_handle[2], linestyle=orig_handle[3])
+            return [l1, l2]
+
+    return TwoLines()
+
+
+def draw_standard_legend(ax, drawn, names):
+    """
+    The legend of a standard plot, in its lower right corner: one entry for each kind of curve
+    in names. With one sweep an entry shows that curve's line; with two, the first sweep's
+    line over the second's.
+
+    drawn - one {curve name: line} per sweep, from draw_standard_curves.
+    """
+    labels = [STANDARD_LABELS[name] for name in names]
+    if len(drawn) == 1:
+        ax.legend([drawn[0][name] for name in names], labels, loc=4)
+    else:
+        entries = [(STANDARD_COLORS[0][name], STANDARD_LINES[name].get("linestyle", "-"),
+                    STANDARD_COLORS[1][name], STANDARD_LINES[name].get("linestyle", "-")) for name in names]
+        ax.legend(entries, labels, handler_map={tuple: _two_color_handler()}, loc=4)
+
+
+# The dB ranges. Each is set here, from the curves, as tight as it can be. None is left to
+# matplotlib's own choice of range, whose steps are coarse: a range it widens by one step
+# makes every difference on the plot look smaller.
+DB_ROOM = 2                 # dB left clear under the lowest point drawn and over the highest
+LEFT_AXIS_FLOOR = -30       # the left axis of a dual-axis plot always reaches down at least this far
+RESPONSE_PLOT_DB = 5        # a plot of the response alone runs from minus this to plus this
+# The top of a dual-axis plot's left axis when no sweep has crosstalk, by how high the
+# response peaks above its level at the normalize frequency: under 0.5 dB, +2 dB; and so on.
+# From the last step up it is the first whole dB that leaves at least 1 dB over the peak.
+TOPS_WITHOUT_CROSSTALK = ((0.5, 2), (2, 3), (4, 5), (7, 7))
+
+
+def _levels(sweeps, *names):
+    """Every level of the named curves of every sweep, as one list."""
+    return [level for sweep in sweeps for name in names for level in sweep[name]["db"]]
+
+
+def single_plot_range(ax, sweeps):
+    """The dB range of a single plot: from under the lowest point drawn to over the highest."""
+    levels = _levels(sweeps, *CURVE_NAMES)
+    ax.set_ylim(min(levels) - DB_ROOM, max(levels) + DB_ROOM)
+
+
+def response_range(ax, sweeps):
+    """
+    The dB range of a plot of the response alone: -5 to +5 dB. When a response passes one
+    end, only that end moves, to the curve and half a dB more; a whole dB more once the plot
+    is over 20 dB tall and its ticks are further apart.
+    """
+    levels = _levels(sweeps, "response")
+    low, high = min(levels), max(levels)
+    for room in (0.5, 1):
+        bottom = -RESPONSE_PLOT_DB if low >= -RESPONSE_PLOT_DB else low - room
+        top = RESPONSE_PLOT_DB if high <= RESPONSE_PLOT_DB else high + room
+        if top - bottom <= 20:
+            break
+    ax.set_ylim(bottom, top)
+
+
+def dual_axis_range(left, right, sweeps):
+    """
+    The dB ranges of a dual-axis plot.
+
+    Left axis. Top: DB_ROOM over the highest response point. Bottom: DB_ROOM under the lowest
+    crosstalk point, and never above LEFT_AXIS_FLOOR. When no sweep has crosstalk the bottom
+    is the floor and the top is from TOPS_WITHOUT_CROSSTALK.
+
+    Right axis. The left one times a factor: 0 dB is then at the same height on both, and
+    the left is not moved to bring that about. The factor is what puts the lowest harmonic
+    point DB_ROOM clear of the bottom.
+    """
+    peak = max(_levels(sweeps, "response"))
+    crosstalk = _levels(sweeps, "crosstalk")
+    if crosstalk:
+        bottom, top = min(LEFT_AXIS_FLOOR, min(crosstalk) - DB_ROOM), peak + DB_ROOM
+    else:
+        bottom = LEFT_AXIS_FLOOR
+        top = next((top for under, top in TOPS_WITHOUT_CROSSTALK if peak < under), np.ceil(peak + 1))
+    left.set_ylim(bottom, top)
+
+    factor = 1.0
+    harmonics = _levels(sweeps, "h2", "h3")
+    if harmonics:
+        factor = (min(harmonics) - DB_ROOM)/bottom
+        if max(harmonics) + DB_ROOM > factor*top:
+            factor = (max(harmonics) + DB_ROOM)/top
+    right.set_ylim(factor*bottom, factor*top)
+
+
+def single_plot(ax, sweeps):
+    """A single plot: response, crosstalk and harmonics on one dB axis."""
+    drawn = draw_standard_curves(sweeps, dict.fromkeys(CURVE_NAMES, ax))
+    draw_standard_legend(ax, drawn, STANDARD_ORDER if len(sweeps) == 1 else CURVE_NAMES)
+    single_plot_range(ax, sweeps)
+    ax.set_ylabel("Amplitude (dB)")
+
+
+def dual_axis_plot(left, sweeps):
+    """
+    A dual-axis plot: response and crosstalk on the left dB axis, harmonics on a second dB
+    axis at the right, with 0 dB at the same height on both.
+    """
+    right = right_axis(left)
+    drawn = draw_standard_curves(sweeps, {"response": left, "crosstalk": left, "h2": right, "h3": right})
+    draw_standard_legend(right, drawn, CURVE_NAMES)
+    dual_axis_range(left, right, sweeps)
+    left.set_ylabel("Amplitude (dB)")
+    right.set_ylabel("Distortion (dB)")
+
+
+def response_plot(ax, sweeps):
+    """A plot of the response alone."""
+    drawn = draw_standard_curves(sweeps, {"response": ax})
+    draw_standard_legend(ax, drawn, ("response",))
+    response_range(ax, sweeps)
+    ax.set_ylabel("Amplitude (dB)")
+
+
+def draw_plus_minus_boxes(ax, sweeps, settings):
+    """
+    The +/- dB box of each sweep, one under the other, at the left of a plot, just under
+    where the first response starts.
+    """
+    start = sweeps[0]["response"]
+    for sweep, color, down in zip(sweeps, ('b', 'r'), (-20, -34.5)):
+        plus, minus = plus_minus_db(sweep, settings)
+        bbox_args = dict(boxstyle="round", color='b', fc='w', ec=color, alpha=1, pad=.15)
+        ax.annotate('+' + str(plus) + ', ' + u"−" + str(minus) + ' dB', color = color,
+                    xy=(start["f"][0], (start["db"][0]-1)), xycoords='data',
+                    xytext=(-10, down), textcoords='offset points',
+                    ha="left", va="center", bbox=bbox_args)
+
+
 def draw_standard(finished, settings=None, now=None, stamp=None):
     """
-    Draw a standard plot, in one of the five styles.
+    Draw a standard plot, in one of the three styles (PLOT_STYLES).
 
     In:  finished - a list of one or two finished results (from trim_smooth_normalize).
          The first is drawn blue, the second red.
          settings - see SETTINGS_DEFAULTS.
          now - the date and time for the stamp; the current time if not given.
          stamp - the stamp's whole text, replacing the usual one.
-    Out: a matplotlib figure. Save it with figure_png, then close it with close_figure.
+    Out: a matplotlib figure. Save it with figure_png or figure_svg.
     """
-    import matplotlib.pyplot as plt
-    from matplotlib.offsetbox import AnchoredText
-    from matplotlib.gridspec import GridSpec
-    from matplotlib.ticker import FuncFormatter
-
-    AnyObjectHandler = _legend_handler()
-
     settings = _settings(settings, SETTINGS_DEFAULTS)
-
-    PLOT_INFO = settings["plot_info"]
-    EQUIP_INFO = settings["equip_info"]
-    AUTHOR = settings["author"]
-    PLOT_STYLE = settings["plot_style"]
-    NORMALIZE = settings["normalize"]
-    FILE0NORM = 1 if settings["normalize_mode"] == "same_point" else 0
-    START_F = settings["start_f"]
-    END_F = settings["end_f"]
-    OVERRIDE_Y_LIMIT = 1 if settings["override_y_limit_value"] else False
-    OVERRIDE_Y_LIMIT_VALUE = settings["override_y_limit_value"]
-    # The name of a second file given on the command line. There is no command line
-    # now, so it is never set, as it never was on the page.
-    INPUT_FILE_1 = ""
-
-    # The first two finished results, under the names the style blocks use.
-    fo0, ao0 = finished[0]["response"]["f"], finished[0]["response"]["db"]
-    fox0, aox0 = finished[0]["crosstalk"]["f"], finished[0]["crosstalk"]["db"]
-    fo2h0, ao2h0 = finished[0]["h2"]["f"], finished[0]["h2"]["db"]
-    fo3h0, ao3h0 = finished[0]["h3"]["f"], finished[0]["h3"]["db"]
-    deltah0, deltal0 = plus_minus_db(finished[0], settings)
-
-    file1_data = len(finished) > 1
-    if file1_data:
-        fo1, ao1 = finished[1]["response"]["f"], finished[1]["response"]["db"]
-        fox1, aox1 = finished[1]["crosstalk"]["f"], finished[1]["crosstalk"]["db"]
-        fo2h1, ao2h1 = finished[1]["h2"]["f"], finished[1]["h2"]["db"]
-        fo3h1, ao3h1 = finished[1]["h3"]["f"], finished[1]["h3"]["db"]
-        deltah1, deltal1 = plus_minus_db(finished[1], settings)
-
-    plt.rcParams["xtick.minor.visible"] =  True
-    plt.rcParams["ytick.minor.visible"] =  True
-
-    if PLOT_STYLE == 1:
-        fig, axs = plt.subplots(1, 1, figsize=(14,6))
-        axs = np.ravel([axs])
-
-        axs[0].semilogx(fo0,ao0, color = '#0000ff', label = 'Freq Response')
-
-        axs[0].semilogx(fo2h0,ao2h0,color = '#0080ff', label = '2ⁿᵈ Harmonic', alpha = 1, linewidth = 0.75)
-        axs[0].semilogx(fo3h0,ao3h0,color = '#00dfff', label = '3ʳᵈ Harmonic', alpha = 1, linewidth = 0.75)
-
-        axs[0].semilogx(fox0,aox0,color = '#0000ff', linestyle = (0, (3, 1, 1, 1)), label = 'Crosstalk')
- 
-
-        if file1_data:
-            axs[0].semilogx(fo1,ao1, color = '#ff0000', label = 'Freq Response')
-
-            axs[0].semilogx(fo2h1,ao2h1,color = '#ff8000', label = '2ⁿᵈ Harmonic', alpha = 1, linewidth = 0.75)
-            axs[0].semilogx(fo3h1,ao3h1,color = '#ffdf00', label = '3ʳᵈ Harmonic', alpha = 1, linewidth = 0.75)
-
-            axs[0].semilogx(fox1,aox1,color = '#ff0000', linestyle = (0, (3, 1, 1, 1)), label = 'Crosstalk')
-
-            plt.legend([("#0000ff", "-", "#ff0000", "-"), ("#0000ff", (0, (3, 1, 1, 1)), "#ff0000", (0, (3, 1, 1, 1))),
-                        ("#0080ff", "-", "#ff8000", "-"), ("#00dfff", "-", "#ffdf00", "-")],
-                       ['Freq Response', 'Crosstalk', '2ⁿᵈ Harmonic', '3ʳᵈ Harmonic'],
-                       handler_map={tuple: AnyObjectHandler()},loc=4)
-
-            axs[0].set_ylim((min(chain(aox0, aox1)) -2), (max(chain(ao0, ao1)) +2))
-
-        else:   
-            plt.legend(loc=4)
-
-        axs[0].set_ylabel("Amplitude (dB)")
-        axs[0].set_xlabel("Frequency (Hz)")
-
-        plt.autoscale(enable=True, axis='y')
-
-        if OVERRIDE_Y_LIMIT == 1:
-            axs[0].set_ylim(*OVERRIDE_Y_LIMIT_VALUE)
- 
-
-    if PLOT_STYLE == 2:
-        fig, axs = plt.subplots(1, sharex=True, figsize=(14,6))
-        axs = np.ravel([axs])
-        axtwin = axs[0].twinx()
-
-        axs[0].set_ylim(-5,5)
-
-
-        if max(ao0) <7:
-            axs[0].set_ylim(-25, 7)
-
-        if max(ao0) < 4:
-            axs[0].set_ylim(-25,5)
-     
-        if max(ao0) < 2:
-            axs[0].set_ylim(-29,3)
-
-        if max(ao0) < 0.5:
-            axs[0].set_ylim(-30,2)
-
-
-        if len(aox0) > 0:
-            if INPUT_FILE_1:
-                axs[0].set_ylim((min(chain(aox0, aox1)) -2), (max(chain(ao0, ao1)) +2))
-            else:
-                axs[0].set_ylim((min(aox0) -2), (max(ao0) +2))
- 
-        if OVERRIDE_Y_LIMIT == 1:
-            axs[0].set_ylim(*OVERRIDE_Y_LIMIT)
-
- 
-        axs[0].semilogx(fo0,ao0, color = '#0000ff', label = 'Freq Response')
-
-        axtwin.semilogx(fo2h0,ao2h0,color = '#0080ff', label = '2ⁿᵈ Harmonic', alpha = 1, linewidth = 0.75)
-        axtwin.semilogx(fo3h0,ao3h0,color = '#00dfff', label = '3ʳᵈ Harmonic', alpha = 1, linewidth = 0.75)
-
-        axs[0].semilogx(fox0,aox0,color = '#0000ff', linestyle = (0, (3, 1, 1, 1)), label = 'Crosstalk')
- 
- 
-        if file1_data:
-            axs[0].semilogx(fo1,ao1, color = '#ff0000', label = 'Freq Response')
-
-            axtwin.semilogx(fo2h1,ao2h1,color = '#ff8000', label = '2ⁿᵈ Harmonic', alpha = 1, linewidth = 0.75)
-            axtwin.semilogx(fo3h1,ao3h1,color = '#ffdf00', label = '3ʳᵈ Harmonic', alpha = 1, linewidth = 0.75)
-
-            axs[0].semilogx(fox1,aox1,color = '#ff0000', linestyle = (0, (3, 1, 1, 1)), label = 'Crosstalk')
-
-            plt.legend([("#0000ff", "-", "#ff0000", "-"), ("#0000ff", (0, (3, 1, 1, 1)), "#ff0000", (0, (3, 1, 1, 1))),
-                        ("#0080ff", "-", "#ff8000", "-"), ("#00dfff", "-", "#ffdf00", "-")],
-                       ['Freq Response', 'Crosstalk', '2ⁿᵈ Harmonic', '3ʳᵈ Harmonic'],
-                       handler_map={tuple: AnyObjectHandler()},loc=4)
-
-            if len(aox0) > 0  and len(aox1) > 0:
-                axs[0].set_ylim((min(chain(aox0, aox1)) -2), (max(chain(ao0, ao1)) +2))
-
-        else:
-            lines1, labels1 = axs[0].get_legend_handles_labels()
-            lines2, labels2 = axtwin.get_legend_handles_labels()
-            plt.legend(lines1 + lines2, labels1 + labels2, loc=4)
-     
-        new_lim1, new_lim2 = align_yaxis(axs[0], axtwin)
-        axs[0].set_ylim(new_lim1)
-        axtwin.set_ylim(new_lim2)
-
-        axs[0].set_ylabel("Amplitude (dB)")
-        axtwin.set_ylabel("Distortion (dB)")
-        axs[0].set_xlabel("Frequency (Hz)")
-
-
-    if PLOT_STYLE == 3:
-        fig, axs = plt.subplots(2, 1, sharex=True, figsize=(14,6))
-
-        axs[0].set_ylim(-5,5)
-
-        if INPUT_FILE_1:
-            if (min(chain(ao0, ao1)) <-5) or (max(chain(ao0, ao1)) >5):
-                axs[0].autoscale(enable=True, axis='y')
-        elif (min(ao0) <-5) or (max(ao0) >5):
-                axs[0].autoscale(enable=True, axis='y')
-
-        if OVERRIDE_Y_LIMIT == 1:
-            axs[0].set_ylim(*OVERRIDE_Y_LIMIT_VALUE)
-
-        axs[0].semilogx(fo0,ao0,color = '#0000ff', label = 'Freq Response')
-        axs[1].semilogx(fo2h0,ao2h0,color = '#0080ff', label = '2nd Harmonic')
-        axs[1].semilogx(fo3h0,ao3h0,color = '#00dfff', label = '3rd Harmonic')
-
-
-        if file1_data:
-            axs[0].semilogx(fo1,ao1, color = '#ff0000', label = 'Freq Response')
-
-            axs[1].semilogx(fo2h1,ao2h1,color = '#ff8000', label = '2ⁿᵈ Harmonic')
-            axs[1].semilogx(fo3h1,ao3h1,color = '#ffdf00', label = '3ʳᵈ Harmonic')
-
-            axs[0].legend([("#0000ff", "-", "#ff0000", "-"),],
-                       ['Freq Response'],
-                       handler_map={tuple: AnyObjectHandler()},loc=4)
-     
-            axs[1].legend([("#0080ff", "-", "#ff8000", "-"), ("#00dfff", "-", "#ffdf00", "-")],
-                       ['2ⁿᵈ Harmonic', '3ʳᵈ Harmonic'],
-                       handler_map={tuple: AnyObjectHandler()},loc=4)
-
-        else:
-            axs[0].legend(loc=4)
-            axs[1].legend(loc=4)
-
-        axs[0].set_ylabel("Amplitude (dB)")
-        axs[1].set_ylabel("Distortion (dB)")
-        axs[1].set_xlabel("Frequency (Hz)")
-
-
-    if PLOT_STYLE == 4:
-        fig, axs = plt.subplots(2, 1, sharex=True, figsize=(14,10))
-        axtwin = axs[1].twinx()
-
-        axs[0].set_ylim(-5,5)
-
-        if max(ao0) <7:
-            axs[1].set_ylim(-25, 7)
-
-        if max(ao0) < 4:
-            axs[1].set_ylim(-25,5)
-     
-        if max(ao0) < 2:
-            axs[1].set_ylim(-29,3)
-
-        if max(ao0) < 0.5:
-            axs[1].set_ylim(-30,2)
-
-        if len(aox0) > 0:
-            if INPUT_FILE_1:
-                axs[1].set_ylim((min(chain(aox0, aox1)) -2), (max(chain(ao0, ao1)) +2))
-            else:
-                axs[1].set_ylim((min(aox0) -2), (max(ao0) +2))
- 
-        if OVERRIDE_Y_LIMIT == 1:
-            axs[1].set_ylim(*OVERRIDE_Y_LIMIT_VALUE)
-
- 
-        axs[1].semilogx(fo0,ao0, color = '#0000ff', label = 'Freq Response')
-
-        axtwin.semilogx(fo2h0,ao2h0,color = '#0080ff', label = '2ⁿᵈ Harmonic', alpha = 1, linewidth = 0.75)
-        axtwin.semilogx(fo3h0,ao3h0,color = '#00dfff', label = '3ʳᵈ Harmonic', alpha = 1, linewidth = 0.75)
-
-        axs[1].semilogx(fox0,aox0,color = '#0000ff', linestyle = (0, (3, 1, 1, 1)), label = 'Crosstalk')
- 
- 
-        if file1_data:
-            axs[1].semilogx(fo1,ao1, color = '#ff0000', label = 'Freq Response')
-
-            axtwin.semilogx(fo2h1,ao2h1,color = '#ff8000', label = '2ⁿᵈ Harmonic', alpha = 1, linewidth = 0.75)
-            axtwin.semilogx(fo3h1,ao3h1,color = '#ffdf00', label = '3ʳᵈ Harmonic', alpha = 1, linewidth = 0.75)
-
-            axs[1].semilogx(fox1,aox1,color = '#ff0000', linestyle = (0, (3, 1, 1, 1)), label = 'Crosstalk')
-
-            plt.legend([("#0000ff", "-", "#ff0000", "-"), ("#0000ff", (0, (3, 1, 1, 1)), "#ff0000", (0, (3, 1, 1, 1))),
-                        ("#0080ff", "-", "#ff8000", "-"), ("#00dfff", "-", "#ffdf00", "-")],
-                       ['Freq Response', 'Crosstalk', '2ⁿᵈ Harmonic', '3ʳᵈ Harmonic'],
-                       handler_map={tuple: AnyObjectHandler()},loc=4)
-
-            if len(aox0) > 0  and len(aox1) > 0:
-                axs[1].set_ylim((min(chain(aox0, aox1)) -2), (max(chain(ao0, ao1)) +2))
-
-        else:
-            lines1, labels1 = axs[1].get_legend_handles_labels()
-            lines2, labels2 = axtwin.get_legend_handles_labels()
-            plt.legend(lines1 + lines2, labels1 + labels2, loc=4)
-     
-        new_lim1, new_lim2 = align_yaxis(axs[1], axtwin)
-        axs[1].set_ylim(new_lim1)
-        axtwin.set_ylim(new_lim2)
-
-        if file1_data:
-            if (min(chain(ao0, ao1)) <-5) or (max(chain(ao0, ao1)) >5):
-                axs[0].autoscale(enable=True, axis='y')
-        elif (min(ao0) <-5) or (max(ao0) >5):
-                axs[0].autoscale(enable=True, axis='y')
-
-        if OVERRIDE_Y_LIMIT == 1:
-            axs[0].set_ylim(*OVERRIDE_Y_LIMIT_VALUE)
-
-        axs[0].semilogx(fo0,ao0,color = '#0000ff', label = 'Freq Response')
-     
-        if file1_data:
-            axs[0].semilogx(fo1,ao1, color = '#ff0000', label = 'Freq Response')
-            axs[0].legend([("#0000ff", "-", "#ff0000", "-"),],
-                       ['Freq Response'],
-                       handler_map={tuple: AnyObjectHandler()},loc=4)
-
-        else:
-            axs[0].legend(loc=4)     
-
-        axs[0].set_ylabel("Amplitude (dB)")
-        axs[1].set_ylabel("Amplitude (dB)")
-        axtwin.set_ylabel("Distortion (dB)")
-        axs[1].set_xlabel("Frequency (Hz)")
-
+    style = settings["plot_style"]
+    sweeps = finished[:2]
+
+    if style == "single":
+        fig, plot = new_figure(1, (14,6))
+        single_plot(plot, sweeps)
+        plots = [plot]
+    elif style == "dual_axis":
+        fig, plot = new_figure(1, (14,6), sharex=True)
+        dual_axis_plot(plot, sweeps)
+        plots = [plot]
+    elif style == "dual_axis_zoom":
+        from matplotlib.gridspec import GridSpec
+        fig, (upper, lower) = new_figure(2, (14,10), sharex=True)
+        dual_axis_plot(lower, sweeps)
+        response_plot(upper, sweeps)
+        # The upper plot takes a third of the height.
         gs = GridSpec(2, 1, height_ratios=[1, 2])
-        axs[0].set_position(gs[0].get_position(fig))
-        axs[1].set_position(gs[1].get_position(fig))
+        upper.set_position(gs[0].get_position(fig))
+        lower.set_position(gs[1].get_position(fig))
+        plots = [upper, lower]
+    else:
+        raise ValueError(f"Unknown plot style: {style}")
+    plots[-1].set_xlabel("Frequency (Hz)")
 
-    if PLOT_STYLE == 5:
-        fig, axs = plt.subplots(1, 1, figsize=(14,3))
-        axs = np.ravel([axs])
+    for ax in plots:
+        draw_normalize_marker(ax, settings)
+        draw_sj_mark(ax)
+        draw_grid(ax)
+    draw_plus_minus_boxes(plots[0], sweeps, settings)
 
-        axs[0].set_ylim(-5,5)
+    # The frequency range covers every response drawn.
+    frequencies = [f for sweep in sweeps for f in sweep["response"]["f"]]
+    for ax in plots:
+        if len(frequencies) > 0:
+            set_frequency_axis(ax, np.min(frequencies), np.max(frequencies))
+        label_frequency_axis(ax)
 
-        if file1_data:
-            if (min(chain(ao0, ao1)) <-5) or (max(chain(ao0, ao1)) >5):
-                axs[0].autoscale(enable=True, axis='y')
-        elif (min(ao0) <-5) or (max(ao0) >5):
-                axs[0].autoscale(enable=True, axis='y')
-
-        if OVERRIDE_Y_LIMIT == 1:
-            axs[0].set_ylim(*OVERRIDE_Y_LIMIT_VALUE)
-
-        axs[0].semilogx(fo0,ao0,color = '#0000ff', label = 'Freq Response')
-        
-        if file1_data:
-            axs[0].semilogx(fo1,ao1, color = '#ff0000', label = 'Freq Response')
-            axs[0].legend([("#0000ff", "-", "#ff0000", "-"),],
-                       ['Freq Response'],
-                       handler_map={tuple: AnyObjectHandler()},loc=4)
-
-        else:
-            axs[0].legend(loc=4)
-    
-        axs[0].set_ylabel("Amplitude (dB)")
-        axs[0].set_xlabel("Frequency (Hz)")
-
-
-    for i, ax in enumerate(axs.flat):
-
-        # Check if NORMALIZE is within the plot range
-        in_range = True
-        if START_F and START_F != "":
-            if NORMALIZE < int(START_F):
-                in_range = False
-        if END_F and END_F != "":
-            if NORMALIZE > int(END_F):
-                in_range = False
-
-        if in_range:
-            if FILE0NORM == 0:
-                if  not (PLOT_STYLE == 3 and i != 0):
-                    ax.axline((NORMALIZE, 0), (NORMALIZE, 1), color = 'm', lw = 1)
-            elif FILE0NORM == 1:
-                if not (PLOT_STYLE == 3 and i != 0):
-                    ax.plot(NORMALIZE, 0, marker = 'x', color = 'm')
-        
-        anchored_text = AnchoredText('SJ', 
-                            frameon=False, borderpad=0, pad=0.03, 
-                            loc=1, bbox_transform=plt.gca().transAxes,
-                            prop={'color':'m','fontsize':25,'alpha':.4,
-                            'style':'oblique'})
-        ax.add_artist(anchored_text)
-        
-        ax.grid(True, which="major", axis="both", ls="-", color="black")
-        ax.grid(True, which="minor", axis="both", ls="-", color="gainsboro")
-
-        ax.set_xticks([0,20,50,100,500,1000,5000,10000,20000,50000,100000])
-        #ax.set_xticklabels(['0','20','50','100','500','1k','5k','10k','20k','50k','100k'])
-
-
-    bbox_args = dict(boxstyle="round", color='b', fc='w', ec='b', alpha=1, pad=.15)
-    axs[0].annotate('+' + str(deltah0) + ', ' + u"\u2212" + str(deltal0) + ' dB',color = 'b',\
-             xy=(fo0[0],(ao0[0]-1)), xycoords='data', \
-             xytext=(-10, -20), textcoords='offset points', \
-             ha="left", va="center", bbox=bbox_args)
-
-    if file1_data:
-        bbox_args = dict(boxstyle="round", color='b', fc='w', ec='r', alpha=1, pad=.15)
-        axs[0].annotate('+' + str(deltah1) + ', ' + u"\u2212" + str(deltal1) + ' dB',color = 'r',\
-                 xy=(fo0[0],(ao0[0]-1)), xycoords='data', \
-                 xytext=(-10, -34.5), textcoords='offset points', \
-                 ha="left", va="center", bbox=bbox_args)
-
-    #plt.autoscale(enable=True, axis='x')
-
-    for ax in axs.flat:
-        # Get x-range from first line only (main frequency response)
-        lines = ax.get_lines()
-        if lines:
-            x_data = lines[0].get_xdata()
-            if len(x_data) > 0:
-                xmin = np.min(x_data)
-                xmax = np.max(x_data)
-                if xmin > 0:  # Valid for log scale
-                    log_xmin = np.log10(xmin)
-                    log_xmax = np.log10(xmax)
-                    log_range = log_xmax - log_xmin
-                    margin_frac = 0.05  # 5% of range, as before
-                    min_margin_decades = 0.02  # e.g., 0.1 decade (~26% margin for 1000-2000 Hz)
-                    margin = max(margin_frac * log_range, min_margin_decades)
-                    new_log_xmin = log_xmin - margin
-                    new_log_xmax = log_xmax + margin
-                    ax.set_xlim(10**new_log_xmin, 10**new_log_xmax)
-                    actual_xlim = ax.get_xlim()
-                    logger.debug(f"Actual xlim: ({actual_xlim[0]:.0f}, {actual_xlim[1]:.0f})")
-
-        ax.xaxis.set_major_formatter(FuncFormatter(format_freq))
-        
-        # Check the axis range in decades (log scale)
-        xlim = ax.get_xlim()
-        if xlim[0] > 0:  # Avoid log(0)
-            decades = np.log10(xlim[1] / xlim[0])
-            
-            # Get LogFormatter's minor_thresholds setting
-            minor_fmt = ax.xaxis.get_minor_formatter()
-            if hasattr(minor_fmt, 'minor_thresholds'):
-                threshold = minor_fmt.minor_thresholds[0]  # Default is 2
-                
-                # If range is less than threshold decades, LogFormatter labels minors
-                if decades < threshold:
-                    ax.xaxis.set_minor_formatter(FuncFormatter(format_freq))
-
-
-    axs[0].set_title(PLOT_INFO + "\n", fontsize=16)
-
-    if now is None:
-        now = datetime.now()
-
-    # Position text below bottom axes using blended transform
-    # This maintains horizontal position while placing vertically relative to axes
-    bottom_ax = axs[-1] if isinstance(axs, np.ndarray) else axs
-    
-    # Calculate vertical position from axes bottom
-    ax_height_inches = bottom_ax.get_position().height * fig.get_figheight()
-    y_in_axes_coords = -0.6 / ax_height_inches
-    
-    # Use blended transform: figure x-coords (for layout) + axes y-coords (for bbox_inches='tight')
-    from matplotlib.transforms import blended_transform_factory
-    trans = blended_transform_factory(fig.transFigure, bottom_ax.transAxes)
-    
-    fig.text(0.125, y_in_axes_coords, EQUIP_INFO, alpha=.75, fontsize=10,
-             ha='left', va='top', transform=trans)
-    fig.text(0.9, y_in_axes_coords, AUTHOR, alpha=.75, fontsize=10,
-             ha='right', va='top', transform=trans)
-
-    if stamp is None:
-        stamp = stamp_text(now)
-
-    plt.figtext(.17, .118, stamp, fontsize=6)
-
+    draw_title(plots[0], settings)
+    draw_footer(fig, plots[-1], settings)
+    draw_stamp(fig, now, stamp)
     return fig
 
 
+# --- The comparison --------------------------------------------------------
+
 MATPLOTLIB_DEFAULT_COLORS = ('#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd',
                               '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf')
+
+# In a comparison every curve of a set has the set's color, and the kind of curve shows in its line.
+COMPARISON_LINES = {"response": {}, "crosstalk": {"linestyle": CROSSTALK_DASHES},
+                    "h2": {"linewidth": 0.75}, "h3": {"linewidth": 0.75, "alpha": 0.7}}
 
 CURVE_KIND_NAMES = {"response": "", "crosstalk": " xtalk", "h2": " 2h", "h3": " 3h"}
 
@@ -1939,12 +1872,100 @@ def comparison_labels(items, settings=None):
     return labels
 
 
+def align_yaxis(ax1, ax2):
+    """
+    The dB ranges of two axes of one plot, widened until 0 dB is at the same height on both.
+    Used by the comparison when the page gives it no ranges.
+    """
+    y_lims = np.array([ax.get_ylim() for ax in [ax1, ax2]])
+
+    # force 0 to appear on both axes, comment if don't need
+    y_lims[:, 0] = y_lims[:, 0].clip(None, 0)
+    y_lims[:, 1] = y_lims[:, 1].clip(0, None)
+
+    # normalize both axes
+    y_mags = (y_lims[:,1] - y_lims[:,0]).reshape(len(y_lims),1)
+    y_lims_normalized = y_lims / y_mags
+
+    # find combined range
+    y_new_lims_normalized = np.array([np.min(y_lims_normalized), np.max(y_lims_normalized)])
+
+    # denormalize combined range to get new axes
+    new_lim1, new_lim2 = y_new_lims_normalized * y_mags
+    return new_lim1, new_lim2
+
+
+def shown_curves(item):
+    """The curves of one curve set that a comparison draws: those asked for in "show" that have points."""
+    return [name for name in CURVE_NAMES
+            if name in item.get("show", ("response",)) and len(item[name]["f"]) > 0]
+
+
 def _across_rows(entries, columns):
     """
     Legend entries reordered so that they read in order across each row. matplotlib fills a
     legend down its columns; given this order it comes out across its rows.
     """
     return [entry for column in range(columns) for entry in entries[column::columns]]
+
+
+def draw_smoothing_fraction(fig, ax, fraction):
+    """
+    Write the smoothing's fraction, "1/6", just left of the SJ mark, on the mark's baseline
+    and in its color. It is placed from the mark's own measurements, so the mark is not moved.
+    """
+    from matplotlib.font_manager import FontProperties
+
+    renderer = fig.canvas.get_renderer()
+    mark_font = FontProperties(size=SJ_MARK['fontsize'], style=SJ_MARK['style'])
+    width = renderer.get_text_width_height_descent('SJ', mark_font, False)[0]
+    # The mark's baseline is set from the font's own height, measured as matplotlib does on
+    # "lp". It comes out one more inset down than that: checked by the pixel, the digits'
+    # feet then stand on the same row as the foot of the S.
+    _, height, descent = renderer.get_text_width_height_descent('lp', mark_font, False)
+    to_points = 72/fig.dpi
+    inset = SJ_MARK_INSET*SJ_MARK['fontsize']       # the mark's own distance from the corner, in points
+    ax.annotate(
+        fraction, xy=(1, 1), xycoords='axes fraction', textcoords='offset points',
+        xytext=(-(inset + width*to_points + 5), -(2*inset + (height - descent)*to_points)),
+        ha='right', va='baseline', color=SJ_MARK['color'], alpha=SJ_MARK['alpha'], fontsize=13)
+
+
+def draw_comparison_legend(fig, ax, handles, handle_labels):
+    """
+    The comparison's legend: under the axis label, outside the plot. It is never wider than
+    the plot: it takes as many columns as fit, and its entries read in order across each row.
+
+    Out: how far under the plot the legend ends, in inches. The footer goes there.
+    """
+    import matplotlib
+    from matplotlib.font_manager import FontProperties
+
+    ax_height_inches = ax.get_position().height * fig.get_figheight()
+    renderer = fig.canvas.get_renderer()
+    plot_width = ax.get_window_extent(renderer).width
+    legend_inches = 0.56
+    spacing = {"columnspacing": 1.6, "handlelength": 1.6, "handletextpad": 0.8}
+    # The column count is worked out from the labels' widths, then checked on the legend
+    # as laid out; one fewer is tried if it came out too wide.
+    font = FontProperties(size=matplotlib.rcParams["legend.fontsize"])
+    em = font.get_size_in_points() * fig.dpi / 72
+    widths = [renderer.get_text_width_height_descent(label, font, False)[0]
+              + (spacing["handlelength"] + spacing["handletextpad"] + spacing["columnspacing"]) * em
+              for label in handle_labels]
+    fitting = [columns for columns in range(1, min(len(handles), 12) + 1)
+               if sum(max(widths[column::columns]) for column in range(columns))
+               <= plot_width + spacing["columnspacing"] * em]
+    for columns in range(max(fitting, default=1), 0, -1):
+        legend = ax.legend(_across_rows(handles, columns), _across_rows(handle_labels, columns),
+                           loc="upper center", ncol=columns, frameon=False,
+                           bbox_to_anchor=(0.5, -legend_inches / ax_height_inches),
+                           borderaxespad=0, borderpad=0, **spacing)
+        legend_box = legend.get_window_extent(renderer)
+        if legend_box.width <= plot_width or columns == 1:
+            break
+        legend.remove()
+    return legend_inches + legend_box.height / fig.dpi + 0.14
 
 
 def draw_comparison(items, settings=None, now=None, stamp=None):
@@ -1957,7 +1978,7 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
              "show":   which of its curves to draw, from "response", "crosstalk",
                        "h2", "h3".
          settings - see SETTINGS_DEFAULTS. now, stamp - as draw_standard.
-    Out: a matplotlib figure. Save it with figure_png, then close it with close_figure.
+    Out: a matplotlib figure. Save it with figure_png or figure_svg.
 
     Harmonics go on a second axis at the right only when a response is also drawn.
 
@@ -1969,225 +1990,93 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
     settings["smoothing"] is not applied here (the curves come in finished). When it is
     neither the default nor none, its fraction is written beside the SJ mark: see smoothing_mark.
     """
-    import matplotlib.pyplot as plt
-    from matplotlib.font_manager import FontProperties
-    from matplotlib.offsetbox import AnchoredText
-    from matplotlib.ticker import FuncFormatter
-    from matplotlib.transforms import blended_transform_factory
-
     settings = _settings(settings, SETTINGS_DEFAULTS)
-    NORMALIZE = settings["normalize"]
-    START_F = settings["start_f"]
-    END_F = settings["end_f"]
+    view = settings["view"] or {}
 
-    plt.rcParams["xtick.minor.visible"] =  True
-    plt.rcParams["ytick.minor.visible"] =  True
+    fig, ax = new_figure(1, (14,6))
 
-    fig, ax = plt.subplots(1, 1, figsize=(14,6))
-
-    def shown(item, name):
-        return name in item.get("show", ("response",)) and len(item[name]["f"]) > 0
-
-    any_response = any(shown(item, "response") for item in items)
-    any_crosstalk = any(shown(item, "crosstalk") for item in items)
-    any_harmonic = any(shown(item, "h2") or shown(item, "h3") for item in items)
+    shown = [shown_curves(item) for item in items]
+    any_response = any("response" in names for names in shown)
+    any_crosstalk = any("crosstalk" in names for names in shown)
+    any_harmonic = any("h2" in names or "h3" in names for names in shown)
 
     # Harmonics get their own axis only when drawn together with a response.
-    axtwin = ax.twinx() if (any_harmonic and any_response) else None
-    harmonic_ax = axtwin if axtwin is not None else ax
-
-    labels = comparison_labels(items, settings)
-    lines = {"response": {"ax": ax},
-             "crosstalk": {"ax": ax, "linestyle": (0, (3, 1, 1, 1))},
-             "h2": {"ax": harmonic_ax, "linewidth": 0.75},
-             "h3": {"ax": harmonic_ax, "linewidth": 0.75, "alpha": 0.7}}
+    right = right_axis(ax) if (any_harmonic and any_response) else None
+    harmonic_ax = right if right is not None else ax
+    top_ax = harmonic_ax        # the axes drawn last, over the other: the marks go on it
+    axes = {"response": ax, "crosstalk": ax, "h2": harmonic_ax, "h3": harmonic_ax}
 
     handles, handle_labels = [], []
-    x_low, x_high = [], []
-    response_low, response_high = [], []
-    for item, label in zip(items, labels):
+    frequencies, response_levels = [], []
+    for item, names, label in zip(items, shown, comparison_labels(items, settings)):
         color = MATPLOTLIB_DEFAULT_COLORS[int(item.get("color", 0)) % 10]
-        first = True
-        for name in CURVE_NAMES:
-            if not shown(item, name):
-                continue
-            style = dict(lines[name])
-            target = style.pop("ax")
-            line, = target.semilogx(item[name]["f"], item[name]["db"], color=color, **style)
-            x_low.append(np.min(item[name]["f"]))
-            x_high.append(np.max(item[name]["f"]))
-            if name == "response":
-                response_low.append(np.min(item[name]["db"]))
-                response_high.append(np.max(item[name]["db"]))
-            # One legend entry per curve set, on its first line drawn.
-            if first:
-                handles.append(line)
-                handle_labels.append(label + CURVE_KIND_NAMES[name])
-                first = False
+        drawn = draw_curve_set(item, {name: axes[name] for name in names},
+                               dict.fromkeys(CURVE_NAMES, color), COMPARISON_LINES)
+        for name in drawn:
+            frequencies.extend((np.min(item[name]["f"]), np.max(item[name]["f"])))
+        if "response" in drawn:
+            response_levels.extend((np.min(item["response"]["db"]), np.max(item["response"]["db"])))
+        # One legend entry per curve set, on its first line drawn.
+        if drawn:
+            first = next(iter(drawn))
+            handles.append(drawn[first])
+            handle_labels.append(label + CURVE_KIND_NAMES[first])
 
     # Y axis: +/-5 dB; automatic if a response goes outside it, or if crosstalk
     # (or harmonics with no response) is on the main axis.
     ax.set_ylim(-5,5)
-    outside = any_response and (min(response_low) < -5 or max(response_high) > 5)
-    if outside or any_crosstalk or (any_harmonic and axtwin is None):
+    outside = any_response and (min(response_levels) < -5 or max(response_levels) > 5)
+    if outside or any_crosstalk or (any_harmonic and right is None):
         ax.autoscale(enable=True, axis='y')
 
     # A region to draw replaces the ranges worked out above.
-    view = settings["view"] or {}
     if view.get("y"):
         ax.set_ylim(*view["y"])
 
-    if axtwin is not None:
+    if right is not None:
         if view.get("y2"):
-            axtwin.set_ylim(*view["y2"])
+            right.set_ylim(*view["y2"])
         elif not view.get("y"):
-            new_lim1, new_lim2 = align_yaxis(ax, axtwin)
+            new_lim1, new_lim2 = align_yaxis(ax, right)
             ax.set_ylim(new_lim1)
-            axtwin.set_ylim(new_lim2)
-        axtwin.set_ylabel("Distortion (dB)")
+            right.set_ylim(new_lim2)
+        right.set_ylabel("Distortion (dB)")
 
     ax.set_ylabel("Amplitude (dB)" if (any_response or any_crosstalk or not any_harmonic) else "Distortion (dB)")
     ax.set_xlabel("Frequency (Hz)")
 
     # The normalize marker below must not move the y range: hold it where it is now.
     ax.set_ylim(ax.get_ylim())
+    draw_normalize_marker(ax, settings)
 
-    # Check if NORMALIZE is within the plot range
-    in_range = True
-    if START_F and START_F != "":
-        if NORMALIZE < int(START_F):
-            in_range = False
-    if END_F and END_F != "":
-        if NORMALIZE > int(END_F):
-            in_range = False
-
-    if in_range:
-        if settings["normalize_mode"] == "same_point":
-            ax.plot(NORMALIZE, 0, marker = 'x', color = 'm')
-        else:
-            ax.axline((NORMALIZE, 0), (NORMALIZE, 1), color = 'm', lw = 1)
-
-    sj_mark = {'color':'m','fontsize':25,'alpha':.4,'style':'oblique'}
-    anchored_text = AnchoredText('SJ',
-                        frameon=False, borderpad=0, pad=0.03,
-                        loc=1, bbox_transform=ax.transAxes,
-                        prop=sj_mark)
-    (axtwin if axtwin is not None else ax).add_artist(anchored_text)
-
-    # Smoothing other than the standard plot's is written just left of the SJ mark, on its
-    # baseline and in its color: "1/6". It is placed from the mark's own measurements, so
-    # the mark is not moved.
+    draw_sj_mark(top_ax)
+    # Smoothing other than the standard plot's is written beside the SJ mark.
     fraction = smoothing_mark(settings)
     if fraction:
-        renderer = fig.canvas.get_renderer()
-        mark_font = FontProperties(size=sj_mark['fontsize'], style=sj_mark['style'])
-        width = renderer.get_text_width_height_descent('SJ', mark_font, False)[0]
-        # The mark's baseline is set from the font's own height, measured as matplotlib does on
-        # "lp". It comes out one more inset down than that: checked by the pixel, the digits'
-        # feet then stand on the same row as the foot of the S.
-        _, height, descent = renderer.get_text_width_height_descent('lp', mark_font, False)
-        to_points = 72/fig.dpi
-        inset = 0.03*sj_mark['fontsize']        # the mark's own distance from the corner, in points
-        (axtwin if axtwin is not None else ax).annotate(
-            fraction, xy=(1, 1), xycoords='axes fraction', textcoords='offset points',
-            xytext=(-(inset + width*to_points + 5), -(2*inset + (height - descent)*to_points)),
-            ha='right', va='baseline', color='m', alpha=.4, fontsize=13)
+        draw_smoothing_fraction(fig, top_ax, fraction)
 
-    ax.grid(True, which="major", axis="both", ls="-", color="black")
-    ax.grid(True, which="minor", axis="both", ls="-", color="gainsboro")
-
-    ax.set_xticks([0,20,50,100,500,1000,5000,10000,20000,50000,100000])
+    draw_grid(ax)
 
     # X range: the region asked for, or everything drawn plus the standard plot's margin.
     if view.get("x"):
         ax.set_xlim(*view["x"])
-    elif x_low:
-        xmin, xmax = min(x_low), max(x_high)
-        if xmin > 0:  # Valid for log scale
-            log_xmin = np.log10(xmin)
-            log_xmax = np.log10(xmax)
-            log_range = log_xmax - log_xmin
-            margin = max(0.05 * log_range, 0.02)
-            ax.set_xlim(10**(log_xmin - margin), 10**(log_xmax + margin))
+    elif frequencies:
+        set_frequency_axis(ax, min(frequencies), max(frequencies))
+    label_frequency_axis(ax)
 
-    ax.xaxis.set_major_formatter(FuncFormatter(format_freq))
+    draw_title(ax, settings)
 
-    xlim = ax.get_xlim()
-    if xlim[0] > 0:  # Avoid log(0)
-        decades = np.log10(xlim[1] / xlim[0])
-        minor_fmt = ax.xaxis.get_minor_formatter()
-        if hasattr(minor_fmt, 'minor_thresholds'):
-            if decades < minor_fmt.minor_thresholds[0]:
-                ax.xaxis.set_minor_formatter(FuncFormatter(format_freq))
-
-    ax.set_title(settings["plot_info"] + "\n", fontsize=16)
-
-    if now is None:
-        now = datetime.now()
-
-    ax_height_inches = ax.get_position().height * fig.get_figheight()
-
-    # The legend goes under the axis label, outside the plot, and the image grows downward to
-    # hold it. It is never wider than the plot: it takes as many columns as fit. Entries read
-    # in order across each row.
-    footer_inches = 0.6
+    # The legend goes under the axis label, and the image grows downward to hold it. The
+    # footer is placed as on a standard plot, or under the legend when there is one.
     if handles:
-        renderer = fig.canvas.get_renderer()
-        plot_width = ax.get_window_extent(renderer).width
-        legend_inches = 0.56
-        spacing = {"columnspacing": 1.6, "handlelength": 1.6, "handletextpad": 0.8}
-        # The column count is worked out from the labels' widths, then checked on the legend
-        # as laid out; one fewer is tried if it came out too wide.
-        font = FontProperties(size=plt.rcParams["legend.fontsize"])
-        em = font.get_size_in_points() * fig.dpi / 72
-        widths = [renderer.get_text_width_height_descent(label, font, False)[0]
-                  + (spacing["handlelength"] + spacing["handletextpad"] + spacing["columnspacing"]) * em
-                  for label in handle_labels]
-        fitting = [columns for columns in range(1, min(len(handles), 12) + 1)
-                   if sum(max(widths[column::columns]) for column in range(columns))
-                   <= plot_width + spacing["columnspacing"] * em]
-        for columns in range(max(fitting, default=1), 0, -1):
-            legend = ax.legend(_across_rows(handles, columns), _across_rows(handle_labels, columns),
-                               loc="upper center", ncol=columns, frameon=False,
-                               bbox_to_anchor=(0.5, -legend_inches / ax_height_inches),
-                               borderaxespad=0, borderpad=0, **spacing)
-            legend_box = legend.get_window_extent(renderer)
-            if legend_box.width <= plot_width or columns == 1:
-                break
-            legend.remove()
-        footer_inches = legend_inches + legend_box.height / fig.dpi + 0.14
-
-    # Footer, placed as on a standard plot, or under the legend when there is one.
-    y_in_axes_coords = -footer_inches / ax_height_inches
-    trans = blended_transform_factory(fig.transFigure, ax.transAxes)
-
-    fig.text(0.125, y_in_axes_coords, settings["equip_info"], alpha=.75, fontsize=10,
-             ha='left', va='top', transform=trans)
-    fig.text(0.9, y_in_axes_coords, settings["author"], alpha=.75, fontsize=10,
-             ha='right', va='top', transform=trans)
-
-    if stamp is None:
-        stamp = stamp_text(now)
-
-    fig.text(.17, .118, stamp, fontsize=6)
-
+        draw_footer(fig, ax, settings, draw_comparison_legend(fig, ax, handles, handle_labels))
+    else:
+        draw_footer(fig, ax, settings)
+    draw_stamp(fig, now, stamp)
     return fig
 
 
-def comparison_plot(items, settings=None, now=None, stamp=None):
-    """
-    Draw a comparison and return its image.
-
-    In:  items, settings, now, stamp - as draw_comparison.
-    Out: {"png": the image's bytes}
-    """
-    fig = draw_comparison(items, settings, now=now, stamp=stamp)
-    try:
-        png = figure_png(fig)
-    finally:
-        close_figure(fig)
-    return {"png": png}
-
+# --- Saving ----------------------------------------------------------------
 
 def figure_png(fig):
     """
@@ -2211,10 +2100,14 @@ def figure_svg(fig):
     return buf.getvalue()
 
 
-def close_figure(fig):
-    """Close a figure to free its memory."""
-    import matplotlib.pyplot as plt
-    plt.close(fig)
+def comparison_plot(items, settings=None, now=None, stamp=None):
+    """
+    Draw a comparison and return its image.
+
+    In:  items, settings, now, stamp - as draw_comparison.
+    Out: {"png": the image's bytes}
+    """
+    return {"png": figure_png(draw_comparison(items, settings, now=now, stamp=stamp))}
 
 
 def standard_plot(results, settings=None, now=None, stamp=None):
@@ -2235,14 +2128,9 @@ def standard_plot(results, settings=None, now=None, stamp=None):
     settings = _plot_settings(settings, results)
     finished = trim_smooth_normalize(results, settings)
     fig = draw_standard(finished, settings, now=now, stamp=stamp)
-    try:
-        png = figure_png(fig)
-        svg = figure_svg(fig)
-    finally:
-        close_figure(fig)
     return {
-        "png": png,
-        "svg": svg,
+        "png": figure_png(fig),
+        "svg": figure_svg(fig),
         "csv": [csv_text(f) for f in finished],
         "plus_minus": [[float(x) for x in plus_minus_db(f, settings)] for f in finished],
     }

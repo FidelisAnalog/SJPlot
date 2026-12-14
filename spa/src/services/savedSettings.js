@@ -19,13 +19,13 @@ export const TAB_DEFAULTS = {
     equipInfo: '',
     testRecord: '', // none saved yet: the first record the engine lists
     recordingType: 'withRIAA',
-    plotStyle: 4,
+    plotStyle: 'dual_axis_zoom', // one of PLOT_STYLES
   },
   advanced: {
     plotInfo: '',
     equipInfo: '',
     testRecord: '', // none saved yet: the first record the engine lists
-    plotStyle: 4,
+    plotStyle: 'dual_axis_zoom', // one of PLOT_STYLES
     normalize: '1000',
     startF: '',
     endF: '',

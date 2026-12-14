@@ -10,8 +10,6 @@ the top of `SJPlot.py`.
 ## Analyse a recording and draw it
 
 ```python
-import matplotlib
-matplotlib.use("Agg")          # draw off-screen; do this before any drawing call
 import SJPlot
 
 # A full recording of a test record's sweep bands: the sweeps are found and cut.
@@ -25,7 +23,7 @@ results = SJPlot.analyse_file("recording.wav", {
 
 out = SJPlot.standard_plot(results, {
     "plot_info": "Cart / Load / Record",
-    "plot_style": 4,
+    "plot_style": "dual_axis_zoom",   # or "single", or "dual_axis"
     "end_f": 20000,
     "normalize_mode": "balance",
 })
@@ -304,3 +302,90 @@ windows and dropped outlier windows now do that in the analysis.
 
 **What went with the old filter.** Hiding everything below 1 kHz at the heavier settings;
 the rule that a curve needs 13 points to be smoothed, and its two error messages.
+
+## How the plots are drawn
+
+This section describes the drawing as it is in the engine now (`SJPlot.py`, the section
+"Drawing").
+
+### The standard plot's three styles
+
+`plot_style` names the style. The page shows them under the names in the middle column.
+
+| `plot_style` | On the page | What it is |
+|---|---|---|
+| `"dual_axis_zoom"` (the default) | Dual Y-Axis + Zoom | The response alone in an upper plot, above a dual-axis plot |
+| `"single"` | Single Plot | One plot: response, crosstalk and harmonics on one dB axis |
+| `"dual_axis"` | Dual Y-Axis | One plot: response and crosstalk on the left dB axis, harmonics on a second dB axis at the right |
+
+Any other value stops with "Unknown plot style". The first measurement is drawn in blues,
+the second in reds.
+
+### How the code is put together
+
+Top to bottom in the section:
+
+- **Figures.** `new_figure` makes a figure and its axes; `right_axis` adds a second dB axis.
+  A figure is made directly, not through matplotlib's pyplot. Nothing keeps a list of open
+  figures, so there is nothing to close and nothing left behind when a draw fails, and
+  every call is on a named figure or a named axes.
+- **What every plot has**, each written once: `draw_normalize_marker` (the magenta line, or
+  an x at 0 dB in `same_point`), `draw_sj_mark`, `draw_grid`, `set_frequency_axis` and
+  `label_frequency_axis`, `draw_title`, `draw_footer`, `draw_stamp`.
+- **Curves.** `draw_curve_set` draws the curves of one curve set onto the axes it is given,
+  with the colors and line styles it is given. The standard plot and the comparison both
+  draw with it.
+- **The standard plot.** Its dB ranges (below); the three kinds of plot, `single_plot`,
+  `dual_axis_plot` and `response_plot`; `draw_standard`, which picks them by style and adds
+  the +/- dB boxes and what every plot has.
+- **The comparison.** `draw_comparison` keeps what is its own: any number of curve sets,
+  each in one color; the second dB axis only when harmonics are drawn with a response; the
+  region the page sends (`view`); the legend under the plot; the smoothing fraction beside
+  the SJ mark.
+- **Saving.** `figure_png`, `figure_svg`; `standard_plot` and `comparison_plot` draw and save.
+
+### The standard plot's dB ranges
+
+What they are for: everything drawn is on the plot, and the range is as tight as it can be,
+so that a difference between two curves is as large on the image as it can be, and about as
+large from one plot to the next. Every range is set by the code from the curves. None is
+left to matplotlib's own choice of range: its steps are coarse, and a range it widens by one
+step makes every difference on the plot look smaller. A recording with deep crosstalk needs
+a taller range, so its plot is more compressed; that cannot be avoided.
+
+- **A dual-axis plot, left axis** (`dual_axis_range`). Top: 2 dB over the highest response
+  point (`DB_ROOM`). Bottom: 2 dB under the lowest crosstalk point, and never above -30 dB
+  (`LEFT_AXIS_FLOOR`): the left scale always shows at least 30 dB. When no sweep has
+  crosstalk (mono files) the bottom is -30 dB and the top goes by how high the response
+  peaks above its level at the normalize frequency: under 0.5 dB, +2 dB; under 2 dB, +3;
+  under 4 dB, +5; under 7 dB, +7 (`TOPS_WITHOUT_CROSSTALK`); from 7 dB up, the first whole
+  dB that leaves at least 1 dB over the peak.
+- **A dual-axis plot, right axis.** The left axis times one factor. 0 dB is then at the same
+  height on both axes, which is what keeps the two sets of curves readable against each
+  other, and the left axis is not moved to bring it about. The factor is the one that puts
+  the lowest harmonic point 2 dB clear of the bottom.
+- **A plot of the response alone** (`response_range`). -5 to +5 dB. When a response passes
+  one end, only that end moves: to the curve and half a dB more, or a whole dB more once
+  the plot is over 20 dB tall.
+- **A single plot** (`single_plot_range`). 2 dB under the lowest point drawn to 2 dB over
+  the highest.
+- Every sweep drawn is counted in each of these, and the frequency axis covers every
+  response drawn.
+
+Before this, the left axis was also stretched when 0 dB was lined up (by 3 to 6 dB on
+typical recordings), a response past +/-5 dB or a mono file peaking 7 dB or more handed the
+range to matplotlib, and only the first of two sweeps was looked at when a file was mono, so
+a second curve could run off the plot.
+
+The comparison's ranges are the page's: it sends the dB range that is on screen (`view`).
+Given none, the main axis is +/-5 dB, or fitted when a response goes outside that or
+crosstalk is drawn, and `align_yaxis` brings 0 dB to the same height on both axes.
+
+### Checking a change
+
+`python3 tests/check_images.py compare` draws a fixed list of cases (the standard plot in its
+three styles with one and two sweeps, and the comparison image, on real recordings and on
+made-up curves that reach each branch of the drawing code) and compares each with a saved
+copy: the PNG by the pixel, the SVG as text. `list` names the cases. The saved copies are not
+in the repository; `save` makes a set from a folder of recordings. An image depends on the
+matplotlib that draws it, so a set saved on one computer says nothing about another.

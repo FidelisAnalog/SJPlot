@@ -18,7 +18,7 @@ function drawSettings(s) {
     // A blank equipment line stays blank on the image; the hint is only shown in the box.
     equip_info: s.equipInfo,
     author: s.author,
-    plot_style: Number(s.plotStyle),
+    plot_style: s.plotStyle,
   };
 }
 
