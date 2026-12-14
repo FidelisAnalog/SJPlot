@@ -155,6 +155,17 @@ def normxg7001(signal, Fs):
     return lfilter(b,a,signal,axis=0)
 
 
+def norm_ortofon_flokason(signal, Fs):
+    """
+    The Ortofon (flokason) record's own filter, applied to the signal. The record was cut with
+    the compensation running at half speed, so its bass equalization sits at twice the standard
+    frequencies. This is the bass RIAA filter with both turnover frequencies doubled (100 Hz and
+    1 kHz), 0 dB at 1 kHz.
+    """
+    b, a = FILTER_COEFFICIENTS[Fs]["ortofon_flokason"]
+    return lfilter(b,a,signal,axis=0)
+
+
 def normstr100(f, a):
     """The STR-100's own correction, applied to a curve's levels: 6.02 dB per octave from 40 to 500 Hz."""
     fmin = 40
@@ -176,6 +187,7 @@ RECORDS = {
     "STR100":    {"name": "STR 100",   "with_riaa": (3, True),  "without_riaa": (0, False), "end_f": 20000, "curve_correction": normstr100},
     "TRS1007":   {"name": "TRS-1007",  "with_riaa": (2, True),  "without_riaa": (1, False), "end_f": 20000},
     "TRS1005":   {"name": "TRS-1005",  "with_riaa": (3, True),  "without_riaa": (0, False), "end_f": 50000},
+    "ORTOFON-FLOKASON": {"name": "Ortofon (flokason)", "with_riaa": (3, True), "without_riaa": (0, False), "end_f": 20000, "signal_filter": norm_ortofon_flokason},
     "STR120":    {"name": "STR 120",   "with_riaa": (3, True),  "without_riaa": (0, False), "end_f": 50000},
     "STR130":    {"name": "STR 130",   "with_riaa": (0, False), "without_riaa": (3, False), "end_f": 20000},
     "STR170":    {"name": "STR 170",   "with_riaa": (2, False), "without_riaa": (1, False), "end_f": 20000},
@@ -237,6 +249,8 @@ FILTER_COEFFICIENTS = {
                         [1, -0.60450091, -0.39094593]),
         "xg7001":      ([1.0080900, -0.9917285, 0],
                         [1, -0.9998364, 0]),
+        "ortofon_flokason": ([0.73137993061956, -0.39063797071820, -0.27569578143734],
+                             [1, -0.59106473412185, -0.39977762693709]),
     },
 }
 
@@ -297,7 +311,7 @@ def resample_and_equalize(audio, Fs, file_settings=None):
     signal_filter = record.get("signal_filter") if record else None
 
     if Fs > 96000 and (riaa_mode != 0 or signal_filter is not None):
-        raise ValueError("RIAA and XG-7001 corrections need a file at 96 kHz or below. "
+        raise ValueError("RIAA and a record's own filter need a file at 96 kHz or below. "
                          f"This file is {Fs / 1000:g} kHz.")
 
     if Fs <96000:

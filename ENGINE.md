@@ -40,7 +40,16 @@ out["svg"]          # the same figure as a vector drawing
 `source` can be a path, the file's bytes, or an open file.
 
 Test records: `STR100`, `TRS1007`, `TRS1005`, `STR120`, `STR130`, `STR170`, `QR2009`,
-`QR2010`, `XG7001`, `XG7002`, `XG7005`, `DIN45543`, `SFC-TR100`, `ИЗМ33С0327`.
+`QR2010`, `XG7001`, `XG7002`, `XG7005`, `DIN45543`, `SFC-TR100`, `ИЗМ33С0327`,
+`ORTOFON-FLOKASON`.
+
+`ORTOFON-FLOKASON`, shown as "Ortofon (flokason)", is an Ortofon test record whose sweep runs
+from 800 Hz to 20 kHz. It was cut with the compensation running at half speed, so its bass
+equalization sits at twice the standard frequencies. The engine puts that right with the
+record's own filter, applied to the whole file before the sweeps are found: the bass RIAA
+filter with both turnover frequencies doubled (100 Hz and 1 kHz), 0 dB at 1 kHz. A recording
+made with RIAA has both RIAA filters undone first; one made without RIAA gets the record's
+own filter alone. The coefficients are for 96 kHz.
 
 ## The numbers
 

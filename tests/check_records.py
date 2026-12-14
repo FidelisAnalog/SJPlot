@@ -9,6 +9,10 @@ Every entry is compared: each record's place in the list, its name as shown, its
 and "Without RIAA" settings, and its end frequency. Every difference is listed. It ends with
 status 0 when there is none and 1 otherwise.
 
+Records added to the engine since then are named in ADDED_SINCE. The page never held them, so
+there is nothing to compare them with; each is only expected to sit in the list straight after
+the record named for it there.
+
 It reads the old tables from the repository's own history, so it needs git and that commit.
 """
 
@@ -23,6 +27,10 @@ import SJPlot as sj
 
 COMMIT = "fcf70b7"
 FILE = "spa/src/config/testRecords.js"
+
+# Records added to the engine after its table took over from the page's:
+# the record -> the record it follows in the list.
+ADDED_SINCE = {"ORTOFON-FLOKASON": "TRS1005"}
 
 
 def page_tables():
@@ -47,8 +55,12 @@ def main():
     lines, compared = [], 0
 
     engine_names = [(entry["value"], entry["label"]) for entry in sj.record_names()]
-    if [record for record, _ in engine_names] != [record for record, _ in names]:
-        lines.append(f"the list of records: the page had {[r for r, _ in names]}, the engine has {[r for r, _ in engine_names]}")
+    expected = [record for record, _ in names]
+    for record, follows in ADDED_SINCE.items():
+        expected.insert(expected.index(follows) + 1, record)
+    if [record for record, _ in engine_names] != expected:
+        lines.append(f"the list of records: expected {expected} (the page's, with those added since in their places), "
+                     f"the engine has {[r for r, _ in engine_names]}")
     for record, shown in names:
         row = sj.RECORDS.get(record)
         if row is None:
@@ -62,8 +74,8 @@ def main():
             if was != now:
                 lines.append(f"{record}, {what}: the page had {was!r}, the engine has {now!r}")
     for record in sj.RECORDS:
-        if record not in settings:
-            lines.append(f"{record}: in the engine's table, not in the page's")
+        if record not in settings and record not in ADDED_SINCE:
+            lines.append(f"{record}: in the engine's table, not in the page's and not named as added since")
     if len(settings) != len(names):
         lines.append(f"the page listed {len(names)} records and had settings for {len(settings)}")
 
@@ -71,7 +83,8 @@ def main():
         print("\n".join(lines))
         print(f"\n{len(lines)} differences ({compared} entries compared).")
         return 1
-    print(f"Nothing differs: {len(names)} records, {compared} entries compared.")
+    print(f"Nothing differs: {len(names)} records, {compared} entries compared. "
+          f"Added since, not compared: {', '.join(ADDED_SINCE)}.")
     return 0
 
 
