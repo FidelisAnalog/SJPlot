@@ -1238,6 +1238,18 @@ def smooth(frequencies, levels, settings):
     return np.interp(octaves, grid, sosfiltfilt(sos, on_grid, padtype='odd', padlen=beyond))
 
 
+def smoothing_mark(settings=None):
+    """
+    The smoothing as its fraction of an octave, "1/6", for a plot that should say so when it
+    is not the standard plot's. "" for the default, and "" for no smoothing: that shows.
+    """
+    from fractions import Fraction
+    amount = _settings(settings, SETTINGS_DEFAULTS)["smoothing"]
+    if not amount or abs(amount - SETTINGS_DEFAULTS["smoothing"]) < 1e-9:
+        return ""
+    return str(Fraction(amount).limit_denominator(1000))
+
+
 def _trim_and_smooth(measurement, settings):
     """
     The four curves of one measurement, trimmed to the frequency range of interest and
@@ -1948,6 +1960,9 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
 
     settings["view"], when given, is the region to draw: the axes take its ranges as they
     are, in place of the ranges worked out from the curves.
+
+    settings["smoothing"] is not applied here (the curves come in finished). When it is
+    neither the default nor none, its fraction is written beside the SJ mark: see smoothing_mark.
     """
     import matplotlib.pyplot as plt
     from matplotlib.font_manager import FontProperties
@@ -2047,12 +2062,31 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
         else:
             ax.axline((NORMALIZE, 0), (NORMALIZE, 1), color = 'm', lw = 1)
 
+    sj_mark = {'color':'m','fontsize':25,'alpha':.4,'style':'oblique'}
     anchored_text = AnchoredText('SJ',
                         frameon=False, borderpad=0, pad=0.03,
                         loc=1, bbox_transform=ax.transAxes,
-                        prop={'color':'m','fontsize':25,'alpha':.4,
-                        'style':'oblique'})
+                        prop=sj_mark)
     (axtwin if axtwin is not None else ax).add_artist(anchored_text)
+
+    # Smoothing other than the standard plot's is written just left of the SJ mark, on its
+    # baseline and in its color: "1/6". It is placed from the mark's own measurements, so
+    # the mark is not moved.
+    fraction = smoothing_mark(settings)
+    if fraction:
+        renderer = fig.canvas.get_renderer()
+        mark_font = FontProperties(size=sj_mark['fontsize'], style=sj_mark['style'])
+        width = renderer.get_text_width_height_descent('SJ', mark_font, False)[0]
+        # The mark's baseline is set from the font's own height, measured as matplotlib does on
+        # "lp". It comes out one more inset down than that: checked by the pixel, the digits'
+        # feet then stand on the same row as the foot of the S.
+        _, height, descent = renderer.get_text_width_height_descent('lp', mark_font, False)
+        to_points = 72/fig.dpi
+        inset = 0.03*sj_mark['fontsize']        # the mark's own distance from the corner, in points
+        (axtwin if axtwin is not None else ax).annotate(
+            fraction, xy=(1, 1), xycoords='axes fraction', textcoords='offset points',
+            xytext=(-(inset + width*to_points + 5), -(2*inset + (height - descent)*to_points)),
+            ha='right', va='baseline', color='m', alpha=.4, fontsize=13)
 
     ax.grid(True, which="major", axis="both", ls="-", color="black")
     ax.grid(True, which="minor", axis="both", ls="-", color="gainsboro")

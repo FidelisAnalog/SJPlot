@@ -98,6 +98,11 @@ The legend is under the plot, below the axis label, and lists the curve sets in 
 given, reading across each row. It is never wider than the plot: it takes as many columns
 as fit, and the image grows downward to hold its rows. The footer line goes under it.
 
+The curves come in finished, so `"smoothing"` in a comparison's settings smooths nothing.
+It is only shown: when it is neither the default nor none, its fraction ("1/6") is written
+just left of the SJ mark, on the mark's baseline and in its color. The mark does not move.
+`smoothing_mark(settings)` gives the fraction, and "" for the default and for none.
+
 To draw only a region, add `"view"` to the comparison's settings:
 `{"x": [low Hz, high Hz], "y": [low dB, high dB], "y2": [low dB, high dB]}`. Any of the
 three may be left out. `y2` is the distortion axis, which exists only when harmonics are

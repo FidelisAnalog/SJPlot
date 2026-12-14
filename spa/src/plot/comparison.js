@@ -34,6 +34,15 @@ export const SMOOTHING_CHOICES = [
 export const DEFAULT_SMOOTHING = 1 / 24;
 
 /**
+ * The smoothing as its fraction, "1/6", as the engine writes it beside the image's SJ mark.
+ * "" for the default and for none: neither is noted.
+ */
+export function smoothingMark(value) {
+  if (!value || value === DEFAULT_SMOOTHING) return '';
+  return SMOOTHING_CHOICES.find((entry) => entry.value === value)?.label ?? '';
+}
+
+/**
  * The curve sets being shown, in file order, each with its legend label.
  * "L" or "R" is added when both channels of one recording are shown; "(ref)" marks the reference.
  * @returns {{ key, file, set, label, isReference }[]}
@@ -59,13 +68,17 @@ export function shownCurves(entry) {
   return CURVES.filter((curve) => entry.set.show[curve.name] && entry.curves[curve.name].f.length > 0);
 }
 
-/** One CSV: a frequency column, then one column per curve shown, headed by its legend label. */
-export function comparisonCsv(shown) {
+/**
+ * One CSV: a frequency column, then one column per curve shown, headed by its legend label.
+ * mark: the smoothing's fraction when it is to be noted (see smoothingMark). It is added to
+ * each curve column's heading, "30k L (1/6)". Nothing else in the file changes.
+ */
+export function comparisonCsv(shown, mark = '') {
   const columns = [];
   for (const entry of shown) {
     for (const curve of shownCurves(entry)) {
       const data = entry.curves[curve.name];
-      columns.push({ head: entry.label + curve.suffix, values: new Map(data.f.map((f, i) => [f, data.db[i]])) });
+      columns.push({ head: entry.label + curve.suffix + (mark ? ` (${mark})` : ''), values: new Map(data.f.map((f, i) => [f, data.db[i]])) });
     }
   }
   const freqs = [...new Set(columns.flatMap((column) => [...column.values.keys()]))].sort((a, b) => a - b);

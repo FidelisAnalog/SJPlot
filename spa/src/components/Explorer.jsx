@@ -14,6 +14,7 @@ import {
 } from '../config/testRecords.js';
 import {
   CURVES, DEFAULT_SMOOTHING, SMOOTHING_CHOICES, baseName, colorOf, comparisonCsv, namesByWhatDiffers, shownCurves, shownSets,
+  smoothingMark,
   titleByWhatIsShared,
 } from '../plot/comparison.js';
 import { analyzeFile, drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
@@ -95,7 +96,7 @@ function MasterRow({ master, groups, counts, linkFiles, onMaster, onLinkFiles, o
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           {/* Spaced as a file card's name box is, so the two headers are the same height. */}
-          <Typography sx={{ fontWeight: 600, lineHeight: '1.4375em', pt: '4px', pb: '5px' }}>All files</Typography>
+          <Typography color="primary.light" sx={{ fontWeight: 600, lineHeight: '1.4375em', pt: '4px', pb: '5px' }}>All files</Typography>
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
             {`${files} · ${counts.linked} linked`}
           </Typography>
@@ -177,7 +178,10 @@ function FileRow({ file, referenceMode, referenceKey, onRename, onRemove, onSet,
             {referenceMode && set.visible && (
               <Button
                 size="small" variant={isReference ? 'contained' : 'outlined'} color="secondary"
-                onClick={() => onReference(set.key)} sx={{ textTransform: 'none', py: 0.25 }}
+                // One size for both states, so the button does not change when it is picked (the
+                // outlined state has a border the filled one lacks, which made it 2 px taller), and
+                // the height of the curve buttons beside it.
+                onClick={() => onReference(set.key)} sx={{ textTransform: 'none', py: 0, width: 118, height: '28.75px', whiteSpace: 'nowrap' }}
               >
                 {isReference ? '● reference' : 'set reference'}
               </Button>
@@ -399,7 +403,8 @@ export default function Explorer({ status, active, settings, onSettings, records
     }
   };
 
-  const downloadCsv = () => downloadUrl(`data:text/csv;charset=utf-8,${encodeURIComponent(comparisonCsv(drawable))}`, `${base}.csv`);
+  // A smoothing other than the default (or none) is noted in the CSV's curve headings: "30k L (1/6)".
+  const downloadCsv = () => downloadUrl(`data:text/csv;charset=utf-8,${encodeURIComponent(comparisonCsv(drawable, smoothingMark(view.smoothing)))}`, `${base}.csv`);
 
   const setSourceField = (key) => (e) => setSource({ ...source, [key]: e.target.value });
   const setViewField = (key) => (e) => setView({ ...view, [key]: e.target.value });
@@ -470,19 +475,10 @@ export default function Explorer({ status, active, settings, onSettings, records
       )}
 
       <Paper sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
-          <Typography variant="body2">Smoothing</Typography>
-          <ToggleButtonGroup
-            size="small" exclusive value={view.smoothing}
-            onChange={(e, value) => value !== null && setView({ ...view, smoothing: value })}
-          >
-            {SMOOTHING_CHOICES.map((choice) => (
-              <ToggleButton key={choice.value} value={choice.value} sx={{ textTransform: 'none', px: 1.5, py: 0.25 }}>{choice.label}</ToggleButton>
-            ))}
-          </ToggleButtonGroup>
-          <Typography variant="body2" color="text.secondary">octave</Typography>
-        </Box>
-        <Box sx={{ ...GRID, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' } }}>
+        <Box sx={GRID}>
+          <TextField {...field} select label="Octave Smoothing" value={view.smoothing} onChange={(e) => setView({ ...view, smoothing: Number(e.target.value) })}>
+            {SMOOTHING_CHOICES.map((choice) => <MenuItem key={choice.value} value={choice.value}>{choice.label}</MenuItem>)}
+          </TextField>
           <TextField {...field} select label="Normalization Mode" value={view.normMode} onChange={setViewField('normMode')}>
             <MenuItem value="same_point">Every curve at the same point</MenuItem>
             <MenuItem value="reference">Against one reference curve</MenuItem>
