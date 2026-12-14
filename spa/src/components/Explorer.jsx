@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Box, Button, Checkbox, FormControlLabel, IconButton, InputBase, MenuItem, Paper, TextField,
+  Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle,
+  FormControlLabel, IconButton, InputBase, MenuItem, Paper, TextField,
   ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material';
 import { Close, CloudUpload, Download, Link as LinkIcon, LinkOff } from '@mui/icons-material';
@@ -19,7 +20,6 @@ import { analyzeFile, drawComparisonPlot, finishCurves } from '../services/pyBri
 import { downloadUrl } from '../services/clipboard.js';
 import { loadExplorerSettings, saveExplorerSettings } from '../services/savedSettings.js';
 
-const CHANNEL_NAMES = { L: 'Left', R: 'Right' };
 const STATUS_TEXT = { queued: 'queued…', reading: 'reading…', analyzing: 'analyzing…' };
 const SHRINK = { inputLabel: { shrink: true } };
 /**
@@ -36,50 +36,100 @@ function statusLine(file) {
   return `${file.name} · ${rate} · ${file.sets.length === 2 ? 'left and right sweeps found' : 'one sweep'}`;
 }
 
-/** The "All files" row's selection as the Explorer starts: both channels, the response only. */
-const MASTER_START = { L: true, R: true, show: { response: true, crosstalk: false, h2: false, h3: false } };
-
+/** One group's selection as the Explorer starts: shown, the response only. */
+const GROUP_START = { visible: true, show: { response: true, crosstalk: false, h2: false, h3: false } };
 /**
- * Curve sets given the "All files" row's selection. A sweep with no channel (a mono file's)
- * has no left or right, so the row's Left and Right leave it shown or hidden as it was.
+ * The "All files" row's selection as the Explorer starts. It has a group for each kind of curve
+ * set a file card can have: a left sweep, a right sweep, and a sweep with no left or right
+ * (a mono file's, or a cut sweep's).
  */
+const MASTER_START = { L: GROUP_START, R: GROUP_START, S: GROUP_START };
+const GROUP_NAMES = { L: 'Left', R: 'Right', S: 'Sweep' };
+/** Which of the "All files" row's groups a curve set follows. */
+const groupOf = (set) => set.channel || 'S';
+
+/** Curve sets given the "All files" row's selection: each takes its own group's. */
 const followMaster = (sets, master) => sets.map((set) => ({
-  ...set, visible: set.channel ? master[set.channel] : set.visible, show: { ...master.show },
+  ...set, visible: master[groupOf(set)].visible, show: { ...master[groupOf(set)].show },
 }));
 
+/** The checkbox and curve buttons of one curve set, as on a file card and on the "All files" row. */
+function CurveChoices({ name, visible, shown, has, onVisible, onShown }) {
+  return (
+    <>
+      <FormControlLabel
+        sx={{ m: 0, minWidth: 84 }}
+        control={<Checkbox size="small" checked={visible} onChange={(e) => onVisible(e.target.checked)} sx={{ p: 0.5 }} />}
+        label={<Typography variant="body2">{name}</Typography>}
+      />
+      <ToggleButtonGroup
+        size="small" disabled={!visible}
+        value={CURVES.filter((curve) => shown[curve.name] && (!has || has[curve.name])).map((curve) => curve.name)}
+        onChange={(e, names) => onShown(Object.fromEntries(CURVES.map((curve) => [curve.name, names.includes(curve.name)])))}
+      >
+        {CURVES.map((curve) => (
+          <ToggleButton key={curve.name} value={curve.name} disabled={has ? !has[curve.name] : false} sx={{ textTransform: 'none', py: 0.25 }}>
+            {curve.label}
+          </ToggleButton>
+        ))}
+      </ToggleButtonGroup>
+    </>
+  );
+}
+
+/** The space a file card's color square takes, so the "All files" row's choices line up with the cards'. */
+const SWATCH = { width: 14, height: 14, flexShrink: 0 };
+
 /**
- * The "All files" row: the same choices as a file's row, made once for every linked file.
- * Its own link sets all the files at once, linked or on their own, and is what new files start as.
- * Left and Right are shown only when some file has left and right sweeps (channels); when every
- * file is a single sweep they would do nothing.
+ * The "All files" row, laid out as a file card: a group of choices for each kind of curve set
+ * the loaded files have (Left and Right when some file has both sweeps, Sweep when some file
+ * has one), made once for every linked file. Its link sets all the files at once, linked or on
+ * their own, and is what new files start as. Its X removes every file, after asking.
  */
-function MasterRow({ master, channels, linkFiles, onMaster, onLinkFiles }) {
+function MasterRow({ master, groups, counts, linkFiles, onMaster, onLinkFiles, onRemoveAll }) {
+  const [asking, setAsking] = useState(false);
+  const patchGroup = (group, patch) => onMaster({ ...master, [group]: { ...master[group], ...patch } });
+  const files = `${counts.files} ${counts.files === 1 ? 'file' : 'files'}`;
   return (
     <Paper variant="outlined" sx={{ p: 1.5 }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-        <Typography sx={{ fontWeight: 600, minWidth: 84 }}>All files</Typography>
-        {channels && ['L', 'R'].map((channel) => (
-          <FormControlLabel
-            key={channel} sx={{ m: 0 }}
-            control={<Checkbox size="small" checked={master[channel]} onChange={(e) => onMaster({ ...master, [channel]: e.target.checked })} sx={{ p: 0.5 }} />}
-            label={<Typography variant="body2">{CHANNEL_NAMES[channel]}</Typography>}
-          />
-        ))}
-        <ToggleButtonGroup
-          size="small" value={CURVES.filter((curve) => master.show[curve.name]).map((curve) => curve.name)}
-          onChange={(e, names) => onMaster({ ...master, show: Object.fromEntries(CURVES.map((curve) => [curve.name, names.includes(curve.name)])) })}
-        >
-          {CURVES.map((curve) => (
-            <ToggleButton key={curve.name} value={curve.name} sx={{ textTransform: 'none', py: 0.25 }}>{curve.label}</ToggleButton>
-          ))}
-        </ToggleButtonGroup>
-        <Box sx={{ flex: 1 }} />
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          {/* Spaced as a file card's name box is, so the two headers are the same height. */}
+          <Typography sx={{ fontWeight: 600, lineHeight: '1.4375em', pt: '4px', pb: '5px' }}>All files</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+            {`${files} · ${counts.linked} linked`}
+          </Typography>
+        </Box>
         <Tooltip title={linkFiles ? 'Every file follows this row. Click to set them all on their own.' : 'Every file is on its own. Click to link them all to this row.'}>
           <IconButton size="small" aria-label={linkFiles ? 'Unlink all files' : 'Link all files'} color={linkFiles ? 'primary' : 'default'} onClick={() => onLinkFiles(!linkFiles)}>
             {linkFiles ? <LinkIcon fontSize="small" /> : <LinkOff fontSize="small" />}
           </IconButton>
         </Tooltip>
+        <Tooltip title="Remove all files">
+          <IconButton size="small" aria-label="Remove all files" onClick={() => setAsking(true)}><Close fontSize="small" /></IconButton>
+        </Tooltip>
       </Box>
+
+      {groups.map((group) => (
+        <Box key={group} sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mt: 1 }}>
+          <Box sx={SWATCH} />
+          <CurveChoices
+            name={GROUP_NAMES[group]} visible={master[group].visible} shown={master[group].show}
+            onVisible={(visible) => patchGroup(group, { visible })} onShown={(show) => patchGroup(group, { show })}
+          />
+        </Box>
+      ))}
+
+      <Dialog open={asking} onClose={() => setAsking(false)}>
+        <DialogTitle>Remove all files?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>{`This removes ${counts.files === 1 ? 'the file' : `all ${files}`} from the Explorer. To see them again you would add them again.`}</DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setAsking(false)} sx={{ textTransform: 'none' }}>Cancel</Button>
+          <Button variant="contained" onClick={() => { setAsking(false); onRemoveAll(); }} sx={{ textTransform: 'none' }}>Remove all</Button>
+        </DialogActions>
+      </Dialog>
     </Paper>
   );
 }
@@ -119,23 +169,11 @@ function FileRow({ file, referenceMode, referenceKey, onRename, onRemove, onSet,
         const isReference = referenceMode && set.key === referenceKey;
         return (
           <Box key={set.key} sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mt: 1 }}>
-            <Box sx={{ width: 14, height: 14, borderRadius: '3px', bgcolor: colorOf(set.color), flexShrink: 0 }} />
-            <FormControlLabel
-              sx={{ m: 0, minWidth: 84 }}
-              control={<Checkbox size="small" checked={set.visible} onChange={(e) => onSet(set.key, { visible: e.target.checked })} sx={{ p: 0.5 }} />}
-              label={<Typography variant="body2">{CHANNEL_NAMES[set.channel] || 'Sweep'}</Typography>}
+            <Box sx={{ ...SWATCH, borderRadius: '3px', bgcolor: colorOf(set.color) }} />
+            <CurveChoices
+              name={GROUP_NAMES[groupOf(set)]} visible={set.visible} shown={set.show} has={set.has}
+              onVisible={(visible) => onSet(set.key, { visible })} onShown={(show) => onSet(set.key, { show })}
             />
-            <ToggleButtonGroup
-              size="small" disabled={!set.visible}
-              value={CURVES.filter((curve) => set.show[curve.name] && set.has[curve.name]).map((curve) => curve.name)}
-              onChange={(e, names) => onSet(set.key, { show: Object.fromEntries(CURVES.map((curve) => [curve.name, names.includes(curve.name)])) })}
-            >
-              {CURVES.map((curve) => (
-                <ToggleButton key={curve.name} value={curve.name} disabled={!set.has[curve.name]} sx={{ textTransform: 'none', py: 0.25 }}>
-                  {curve.label}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
             {referenceMode && set.visible && (
               <Button
                 size="small" variant={isReference ? 'contained' : 'outlined'} color="secondary"
@@ -418,8 +456,9 @@ export default function Explorer({ status, active, settings, onSettings, records
       {files.length > 0 && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
           <MasterRow
-            master={master} channels={files.some((file) => file.sets.some((set) => set.channel))}
-            linkFiles={linkFiles} onMaster={changeMaster} onLinkFiles={linkAllFiles}
+            master={master} groups={['L', 'R', 'S'].filter((group) => allSets.some((set) => groupOf(set) === group))}
+            counts={{ files: files.length, linked: files.filter((file) => file.linked && file.status !== 'error').length }}
+            linkFiles={linkFiles} onMaster={changeMaster} onLinkFiles={linkAllFiles} onRemoveAll={() => setFiles([])}
           />
           {namedFiles.map((file) => (
             <FileRow
