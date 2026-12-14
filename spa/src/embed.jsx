@@ -15,7 +15,6 @@ import { restoreHostGlobals } from './embed/hostGlobals.js'; // must stay first
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { configureRuntime } from './config/runtime.js';
-import { startAnalytics, track } from './services/analytics.js';
 import ThemeProvider from './theme/ThemeProvider.jsx';
 import App from './App.jsx';
 
@@ -59,10 +58,6 @@ export function mount(element, options = {}) {
     styleContainer: styles,
     portalContainer: portals,
   });
-
-  // Usage tracking, on myhi.fi only. For now a proof: the tag and one test event (see analytics.js).
-  startAnalytics();
-  track('tag_test', { tool: 'sjplot', engine_tag: __ENGINE_TAG__ });
 
   const root = createRoot(app);
   root.render(
