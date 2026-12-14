@@ -59,14 +59,11 @@ outside the range cannot shape the smoothed curve. The analysis files anything t
 the sweep (a click before it, noise after it) as a point at whatever frequency it peaks at,
 so a Result can hold stray points beyond the sweep's own range; set `end_f` to keep them out.
 
-A response with 12 points or fewer inside the range cannot be smoothed and raises a
-`ValueError` saying the range is too narrow. Any other curve that short is returned
-unsmoothed. If the `normalize` frequency lies outside the range, the level is read from
-the whole curve.
+If the `normalize` frequency lies outside the range, the level is read from the whole
+curve.
 
-`smoothing` is the filter's cutoff, default 0.5; smaller is heavier. Below 0.5, everything
-under 1 kHz is dropped before smoothing, because the points are spaced differently there
-and the filter runs along the list of points, not along frequency.
+`smoothing` is the filter's width in octaves, default 1/24; larger is heavier. See "How a
+curve is smoothed" below.
 
 Normalising modes (`normalize_mode`):
 
@@ -207,3 +204,39 @@ lists every point that differs from a saved set of curves (`--over 0.05` to judg
 line on the plotted response). With `WINDOWS_PER_LENGTH` set to 1, `band_stretch` made to
 return the whole sweep and `drop_outlier_windows` made to return its rows untouched, the
 engine gives the curves of the analysis before this work, to the last digit.
+
+## How a curve is smoothed
+
+`smooth(frequencies, levels, settings)` is the one place the filter is run.
+
+**What it does.** A curve's points are not evenly spaced: 5 Hz apart at the bottom, 100 Hz
+apart from 1 kHz up. The curve is put on an evenly spaced log-frequency grid (400 points
+per octave, straight lines between the curve's points), filtered there, and read back at
+its own frequencies. The filter is a third-order low-pass run forward and back.
+
+**The setting.** `smoothing` is the filter's width in octaves: ripples narrower than that
+are taken out and wider ones are kept, alike everywhere on a plot's frequency axis. The
+standard plot uses 1/24 octave. The page's heavier choices, ×2, ×4 and ×12, are 1/12, 1/6
+and 1/2 octave. Where a curve's points are further apart than the width, the curve comes
+through as it is; at 1/24 octave that is everything below about 3.5 kHz.
+
+**The ends.** Past each end the curve is continued as its own mirror image through its
+end point, over two widths. A curve's first and last points therefore come out unchanged.
+
+**Why.** The filter used to run along the list of points, with a cutoff of 0.5: ripples
+narrower than 4 points went. Four points are 20 Hz wide at the bottom, 80 Hz wide below
+1 kHz and 400 Hz wide above, so the same setting smoothed each stretch differently. A
+ripple 1/12 octave wide put all along a flat curve came out of the standard setting at 34
+to 44% of its size from 20 Hz to 5 kHz and untouched above 10 kHz. At the heavier
+settings a smooth bass rise was bent by more than 1 dB, which is why everything below
+1 kHz used to be hidden there. Run along log frequency, the same ripple keeps 82 to 97%
+of its size everywhere, a smooth curve of known shape is changed by 0.08 dB at most at
+any setting, and nothing is hidden.
+
+1/24 octave is the old width (400 Hz) at 14 kHz. The old filter's job at the standard
+setting was to take noise out of the data; overlapped windows and dropped outlier windows
+now do that in the analysis. On 26 real sweeps the standard plot's response moved by 0.01
+to 0.03 dB typically and 0.29 dB at worst when the filter changed.
+
+**What went with the old filter.** Hiding everything below 1 kHz at the heavier settings;
+the rule that a curve needs 13 points to be smoothed, and its two error messages.

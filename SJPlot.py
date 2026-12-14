@@ -112,7 +112,7 @@ SETTINGS_DEFAULTS = {
     "start_f": None,                            # the frequency range of interest; None means all
     "end_f": None,                              # of it. Curves are trimmed to it BEFORE smoothing.
                                                 # end_f may be "record": the record's own end frequency
-    "smoothing": 0.5,                           # the smoothing filter's cutoff; smaller is heavier
+    "smoothing": 1/24,                          # the smoothing filter's width, in octaves; larger is heavier
     "smoothing_order": 3,                       # the smoothing filter's order
     "override_y_limit_value": None,             # two numbers for the y axis
     "view": None,                               # comparison image only: the region to draw, as
@@ -744,10 +744,6 @@ LEVEL_LENGTHS = 5               # a window's level is compared with the windows 
 LEVEL_FLOOR_DB = 0.5            # it is off level when it is further from their median than this,
 LEVEL_TIMES = 4                 # and further than this many times their own scatter
 
-TOO_FEW_POINTS = ("This file does not look like a sweep: "
-                  "the analysis found too few frequency points to draw a curve.")
-
-
 def ft_window(n):
     a0, a1, a2, a3, a4 = 0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368
     x = np.arange(n)
@@ -1017,13 +1013,6 @@ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
            for name, (f, a) in curves.items()},
     }
 
-    # A curve too short to smooth means the file is not a sweep. Say so now.
-    fewest = fewest_points_to_smooth(SETTINGS_DEFAULTS)
-    for name in CURVE_NAMES:
-        count = len(measurement[name]["db"])
-        if (name != "crosstalk" or count > 0) and count < fewest:
-            raise ValueError(TOO_FEW_POINTS)
-
     return measurement
 
 
@@ -1084,10 +1073,6 @@ def analyze_file(source, file_settings=None):
 # Trimming to the range, smoothing, normalizing
 # ---------------------------------------------------------------------------
 
-RANGE_TOO_NARROW = ("The frequency range is too narrow to smooth. Widen the start or end frequency "
-                    "so that it holds at least 13 points of the response.")
-
-
 def _plot_settings(settings, measurements):
     """
     Plot settings as a dict with the defaults filled in, and with an end frequency of
@@ -1123,58 +1108,63 @@ def slice_frequency_range(freq_array, amp_array, start_f=None, end_f=None):
     return freq_array[idx_min:idx_max+1], amp_array[idx_min:idx_max+1]
 
 
-def hides_below_1k(settings):
-    """Whenever smoothing is heavier than today's 0.5, everything below 1 kHz is hidden."""
-    return _settings(settings, SETTINGS_DEFAULTS)["smoothing"] < 0.5
-
-
 def trim_to_range(measurement, settings):
     """
     The four curves of one measurement, trimmed to the frequency range of interest.
     Nothing here is smoothed yet.
 
-    The range is start_f..end_f, each curve cut at the nearest points on its own frequency
-    list. When below 1 kHz is hidden, everything below 1 kHz is dropped as well.
+    The range is start_f..end_f, each curve cut at the nearest points on its own frequency list.
 
     Out: a dict, curve name -> (frequencies, levels)
     """
     curves = {}
     for name in CURVE_NAMES:
         f, a = measurement[name]["f"], measurement[name]["db"]
-        if hides_below_1k(settings):
-            i = int(np.searchsorted(f, 1000))
-            f, a = f[i:], a[i:]
         curves[name] = slice_frequency_range(f, a, settings["start_f"], settings["end_f"])
     return curves
 
 
-def _smoothing_filter(settings):
-    return iirfilter(settings["smoothing_order"], settings["smoothing"], btype='lowpass', output='sos')  # Low-pass filter
+# A curve is smoothed on an evenly spaced log-frequency grid with this many points per octave:
+# finer than the closest points a curve has (100 Hz apart at 48 kHz is 1/333 of an octave).
+SMOOTHING_GRID_PER_OCTAVE = 400
 
 
-def fewest_points_to_smooth(settings):
+def smooth(frequencies, levels, settings):
     """
-    The fewest points a curve needs before the smoothing filter can run along it.
+    Smooth one curve along log frequency. This is the one place the filter is run.
 
-    The filter is run forward and back, and pads each end of the curve with a mirror image
-    of the curve itself; the curve has to be longer than that padding. For the usual
-    third-order filter the padding is 12 points, so a curve needs 13.
+    The curve's points are not evenly spaced: 5 Hz apart at the bottom, 100 Hz apart from
+    1 kHz up. So the filter is not run along the list of points. The curve is put on an
+    evenly spaced log-frequency grid, with straight lines between its points; filtered
+    there, forward and back; and read back at its own frequencies.
+
+    settings["smoothing"] is the filter's width in octaves. Ripples narrower than that are
+    taken out and wider ones are kept, and that holds alike everywhere on a plot's
+    frequency axis. Where a curve's points are further apart than the width, the curve
+    comes through as it is.
+
+    Past each end the curve is continued as its own mirror image through its end point,
+    over two widths. A curve's first and last points therefore come out unchanged.
+
+    Out: the smoothed levels. A curve of fewer than two points comes back as it is, and so
+         does any curve when the width is finer than the grid.
     """
-    sos = _smoothing_filter(settings)
-    padding = 3 * (2 * len(sos) + 1 - min((sos[:, 2] == 0).sum(), (sos[:, 5] == 0).sum()))
-    return int(padding) + 1
+    frequencies, levels = np.asarray(frequencies, dtype=float), np.asarray(levels, dtype=float)
+    width = settings["smoothing"]
+    if len(levels) < 2:
+        return levels
 
+    octaves = np.log2(frequencies)
+    grid = np.linspace(octaves[0], octaves[-1], max(2, int(np.ceil((octaves[-1] - octaves[0])*SMOOTHING_GRID_PER_OCTAVE)) + 1))
+    step = (octaves[-1] - octaves[0])/(len(grid) - 1)
+    cutoff = 2*step/width               # as a fraction of the highest ripple the grid can hold
+    if cutoff >= 1:
+        return levels
 
-def smooth(levels, settings):
-    """
-    Run the smoothing filter along one curve's levels. This is the one place it is run.
-
-    Out: the smoothed levels, or None when the curve has too few points for the filter
-         (see fewest_points_to_smooth).
-    """
-    if len(levels) < fewest_points_to_smooth(settings):
-        return None
-    return sosfiltfilt(_smoothing_filter(settings), levels)
+    on_grid = np.interp(grid, octaves, levels)
+    sos = iirfilter(settings["smoothing_order"], cutoff, btype='lowpass', output='sos')  # Low-pass filter
+    beyond = min(len(grid) - 1, int(np.ceil(2*width/step)))
+    return np.interp(octaves, grid, sosfiltfilt(sos, on_grid, padtype='odd', padlen=beyond))
 
 
 def _trim_and_smooth(measurement, settings):
@@ -1182,27 +1172,12 @@ def _trim_and_smooth(measurement, settings):
     The four curves of one measurement, trimmed to the frequency range of interest and
     then smoothed. Each curve is smoothed once, here.
 
-    The trim comes first, so that only points inside the range are smoothed and a stray
-    point outside it cannot shape what is shown. (A click before the sweep, or noise after
-    it, is filed by the analysis as a point at whatever frequency it peaks at. Smoothing
-    the whole curve and trimming afterwards let such points pull the curve's ends about.)
-
-    A response with too few points inside the range to smooth stops with a plain message.
-    Any other curve with too few is left unsmoothed.
+    The trim comes first, so that only points inside the range are smoothed and nothing
+    outside it can shape what is shown.
 
     Out: a dict, curve name -> (frequencies, levels)
     """
-    curves = {}
-    for name, (f, a) in trim_to_range(measurement, settings).items():
-        if len(a) > 0:
-            smoothed = smooth(a, settings)
-            if smoothed is None and name == "response":
-                raise ValueError(RANGE_TOO_NARROW)
-            a = smoothed if smoothed is not None else np.asarray(a, dtype=float)
-        elif name == "response":
-            raise ValueError(RANGE_TOO_NARROW)
-        curves[name] = (f, a)
-    return curves
+    return {name: (f, smooth(f, a, settings)) for name, (f, a) in trim_to_range(measurement, settings).items()}
 
 
 def normalize_level(measurement, settings=None, curves=None):
@@ -1225,9 +1200,7 @@ def normalize_level(measurement, settings=None, curves=None):
     if not (fout[0] <= normalize <= fout[-1]) and (settings["start_f"] or settings["end_f"]):
         whole = {**settings, "start_f": None, "end_f": None}
         fout, levels = trim_to_range(measurement, whole)["response"]
-        aout = smooth(levels, whole)
-        if aout is None:
-            raise ValueError(RANGE_TOO_NARROW)
+        aout = smooth(fout, levels, whole)
     i = find_nearest(fout, normalize)
     return float(aout[i])
 
@@ -1985,8 +1958,6 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
     if END_F and END_F != "":
         if NORMALIZE > int(END_F):
             in_range = False
-    if hides_below_1k(settings) and NORMALIZE < 1000:
-        in_range = False
 
     if in_range:
         if settings["normalize_mode"] == "same_point":

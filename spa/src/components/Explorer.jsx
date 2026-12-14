@@ -106,7 +106,7 @@ export default function Explorer({ status, active, settings, onSettings, records
   const [view, setView] = useState(() => {
     const saved = loadExplorerSettings();
     return {
-      smoothing: 0.5, normMode: 'same_point', normalize: '1000', endF: '20000',
+      smoothing: SMOOTHING_CHOICES[0].value, normMode: 'same_point', normalize: '1000', endF: '20000',
       plotInfo: '', equipInfo: saved.equipInfo,
     };
   });
@@ -328,9 +328,6 @@ export default function Explorer({ status, active, settings, onSettings, records
               <ToggleButton key={choice.value} value={choice.value} sx={{ textTransform: 'none', px: 1.5, py: 0.25 }}>{choice.label}</ToggleButton>
             ))}
           </ToggleButtonGroup>
-          {view.smoothing < 0.5 && (
-            <Typography variant="caption" color="text.secondary">Below 1 kHz is hidden while smoothing is above Standard.</Typography>
-          )}
         </Box>
         <Box sx={{ ...GRID, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' } }}>
           <TextField {...field} select label="Normalization Mode" value={view.normMode} onChange={setViewField('normMode')}>

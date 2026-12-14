@@ -19,7 +19,6 @@ function drawSettings(s) {
     equip_info: s.equipInfo,
     author: s.author,
     plot_style: Number(s.plotStyle),
-    smoothing: 0.5,
   };
 }
 

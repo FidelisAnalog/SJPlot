@@ -6,7 +6,7 @@ Check the engine's curves against a saved set.
 
 save     Runs every listed file through the engine and writes its curves: the four curves of
          each sweep as analyzed, at full precision, and the same curves as the Standard tab
-         plots them (smoothing 0.5, 0 dB at 1 kHz, the record's end frequency). The first set
+         plots them (the engine's own smoothing, 0 dB at 1 kHz, the record's end frequency). The first set
          saved is the baseline. It is never replaced: save stops if the folder already holds one.
 
 compare  Runs the same files again and lists every point that differs from the saved one: the
@@ -64,7 +64,7 @@ FULL_RECORDINGS = [
 ]
 
 # What the Standard tab asks for, apart from the record's end frequency.
-STANDARD = {"smoothing": 0.5, "normalize": 1000, "normalize_mode": "balance", "start_f": None}
+STANDARD = {"normalize": 1000, "normalize_mode": "balance", "start_f": None}
 
 # A recording run with the wrong recording type is tilted by tens of dB. One run with the right
 # type is flat to a few dB between these two stretches. More than this, and the type is wrong.

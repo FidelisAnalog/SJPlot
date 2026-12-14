@@ -19,12 +19,15 @@ export const CURVES = [
   { name: 'h3', label: '3rd', suffix: ' 3rd harmonic', short: ' 3h' },
 ];
 
-/** Smoothing choices: the filter's cutoff. Smaller is heavier. 0.5 is the standard plot's. */
+/**
+ * Smoothing choices: the filter's width, in octaves. Larger is heavier. The first is the
+ * standard plot's, and each of the others is that many times as wide.
+ */
 export const SMOOTHING_CHOICES = [
-  { value: 0.5, label: 'Standard' },
-  { value: 0.25, label: '×2' },
-  { value: 0.125, label: '×4' },
-  { value: 0.0417, label: '×12' },
+  { value: 1 / 24, label: 'Standard' },
+  { value: 1 / 12, label: '×2' },
+  { value: 1 / 6, label: '×4' },
+  { value: 1 / 2, label: '×12' },
 ];
 
 /**
