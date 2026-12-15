@@ -170,9 +170,9 @@ function FileRow({ file, referenceMode, referenceKey, move, onRename, onRemove, 
   return (
     <Paper
       variant="outlined" {...move.card(file.id)}
-      sx={{ ...CARD_WITH_STRIP, ...MOVING_CARD, borderColor: failed ? 'error.main' : 'divider', cursor: 'grab', userSelect: 'none' }}
+      sx={{ ...CARD_WITH_STRIP, ...MOVING_CARD, borderColor: failed ? 'error.main' : 'divider' }}
     >
-      <MoveStrip aria-label={`Move ${file.label}`} {...move.strip(file.id)} sx={{ cursor: 'inherit', touchAction: 'none' }}>
+      <MoveStrip aria-label={`Move ${file.label}`} {...move.strip(file.id)} sx={{ cursor: 'grab', '&:active': { cursor: 'grabbing' }, touchAction: 'none' }}>
         <DragIndicator fontSize="small" />
       </MoveStrip>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -180,13 +180,9 @@ function FileRow({ file, referenceMode, referenceKey, move, onRename, onRemove, 
           <InputBase
             value={file.label} onChange={(e) => onRename(file.id, e.target.value)} spellCheck={false}
             inputProps={{ 'aria-label': 'Name', title: `${file.name} — click to rename` }}
-            sx={{ width: '100%', fontWeight: 600, userSelect: 'text' }}
+            sx={{ width: '100%', fontWeight: 600 }}
           />
-          {/* A failed file's message can be selected and copied. */}
-          <Typography
-            variant="caption" color={failed ? 'error.light' : 'text.secondary'} {...(failed ? { 'data-no-move': '' } : {})}
-            sx={{ display: 'block', overflowWrap: 'anywhere', ...(failed ? { userSelect: 'text', cursor: 'text' } : {}) }}
-          >
+          <Typography variant="caption" color={failed ? 'error.light' : 'text.secondary'} sx={{ display: 'block', overflowWrap: 'anywhere' }}>
             {statusLine(file)}
           </Typography>
         </Box>

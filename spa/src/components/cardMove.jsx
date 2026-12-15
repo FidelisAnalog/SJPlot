@@ -16,9 +16,6 @@ const SLIDE_MS = 100;    // how long cards take to make room, and the moved one 
 const SCROLL_ZONE = 70;  // px from the top or bottom of the view where the page starts to scroll
 const SCROLL_SPEED = 18; // px a frame at the very edge
 
-/** What a press on leaves the card where it is: its controls, and text meant to be copied. */
-const NOT_A_HANDLE = 'input, button, label, [data-no-move]';
-
 /** While a card is moving, the pointer passing over the page must not select its text. */
 function textSelection(on) {
   const { style } = document.documentElement;
@@ -55,9 +52,9 @@ function scrollerOf(el) {
 /**
  * Moving the cards of a list into a new order: by dragging, or with the arrow keys on a card's strip.
  *
- * A card is dragged by its strip or, with a mouse, by any empty part of it. The others make room as
- * it passes them, the page scrolls while it is held near the top or bottom of the view, and Escape
- * puts it back. The list is put in its new order only when the card is let go.
+ * A card is dragged by its strip and by nothing else on it. The others make room as it passes them,
+ * the page scrolls while it is held near the top or bottom of the view, and Escape puts it back.
+ * The list is put in its new order only when the card is let go.
  *
  * @param {(ids: any[]) => void} onOrder Called with the cards' ids in their new order.
  * @returns {{ card: (id) => object, strip: (id) => object }} The props for a card and for its strip.
@@ -80,7 +77,6 @@ export function useCardMove(onOrder) {
     for (const { el } of items) {
       el.style.transition = 'none';
       el.style.transform = '';
-      el.style.cursor = '';
       delete el.dataset.moving;
     }
   };
@@ -154,8 +150,6 @@ export function useCardMove(onOrder) {
 
   const onPointerDown = (id) => (e) => {
     if (e.button || drag.current) return;
-    const onStrip = Boolean(e.target.closest('[data-move-strip]'));
-    if (!onStrip && (e.pointerType !== 'mouse' || e.target.closest(NOT_A_HANDLE))) return;
     const items = measure();
     const from = items.findIndex((item) => item.id === id);
     if (from < 0) return;
@@ -166,7 +160,7 @@ export function useCardMove(onOrder) {
     drag.current = {
       items, from, to: from, me, room: me.height + space, scroller, startScroll: scroller.scrollTop, startY: e.clientY, y: e.clientY, lifted: false,
     };
-    me.el.setPointerCapture(e.pointerId);
+    e.currentTarget.setPointerCapture(e.pointerId);
     onEscapeRef.current = onEscape;
     window.addEventListener('keydown', onEscape);
     drag.current.frame = requestAnimationFrame(scrollNearEdge);
@@ -181,7 +175,6 @@ export function useCardMove(onOrder) {
       now.lifted = true;
       textSelection(false);
       now.me.el.style.transition = 'none';
-      now.me.el.style.cursor = 'grabbing';
       now.me.el.dataset.moving = '';
     }
     follow();
@@ -212,11 +205,13 @@ export function useCardMove(onOrder) {
   return {
     card: (id) => ({
       ref: (el) => { if (el) cards.current.set(id, el); else cards.current.delete(id); },
+    }),
+    strip: (id) => ({
       onPointerDown: onPointerDown(id),
       onPointerMove,
       onPointerUp: () => finish(true),
       onPointerCancel: () => finish(false),
+      onKeyDown: onKeyDown(id),
     }),
-    strip: (id) => ({ 'data-move-strip': '', onKeyDown: onKeyDown(id) }),
   };
 }
