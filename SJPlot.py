@@ -80,7 +80,7 @@ import json
 import io
 
 
-__version__ = "19.1.0"
+__version__ = "19.1.1"
 
 
 logger = logging.getLogger(__name__)
@@ -211,6 +211,8 @@ RECORDS = {
     "XG7005":    {"name": "XG-7005",   "with_riaa": (0, False), "without_riaa": (3, False), "end_f": 20000},
     "DIN45543":  {"name": "DIN 45543", "with_riaa": (2, True),  "without_riaa": (1, False), "end_f": 20000},
     "SFC-TR100": {"name": "SFC-TR100", "with_riaa": (2, True),  "without_riaa": (1, False), "end_f": 20000},
+    "IZM33S0327": {"name": "ИЗМ33С0327", "with_riaa": (2, True), "without_riaa": (1, False), "end_f": 20000},
+    "GENERIC":   {"name": "Generic",   "with_riaa": (2, True),  "without_riaa": (1, False), "end_f": 20000},
 }
 
 RECORDING_TYPES = ("with_riaa", "without_riaa")

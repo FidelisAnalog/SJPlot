@@ -2,7 +2,7 @@
 
 🌐 **Use it online, nothing to install:** [myhi.fi/tools/sjplot](https://myhi.fi/tools/sjplot)
 
-19.1.0
+19.1.1
 
 ## Overview
 SJPlot was originally conceived by Scott Wurcer as a tool to accurately plot the frequency response of phono cartridges using the logarithmic sweep tracks found on common (and some not so common) test records.
@@ -68,6 +68,8 @@ The [SJPlot thread at AudioScienceReview](https://www.audiosciencereview.com/for
 | XG-7005         | Denon - Denon Audio Technical Test Record - RIAA System Test (20Hz - 20kHz) |
 | DIN 45543       | DIN - Frequenzgang - Und Übersprech-Mess-Schallplatte (20Hz - 20kHz) |
 | SFC-TR100       | Technics - Audio Test Record (40Hz - 20kHz) |
+| ИЗМ33С0327      | Test record cut with bass equalization only, like TRS-1007 |
+| Generic         | For a record that is not listed. Right for one cut with bass equalization only, as many test records are. Plotted to 20kHz |
 
 The record you choose sets the RIAA processing for its recording type, the record's own correction where it has one, and the frequency the Standard plot ends at. It is not needed to find the sweeps.
 

@@ -83,7 +83,7 @@ correction if it has one, applied either to the whole file before the sweeps are
 
 The records: `STR100`, `TRS1007`, `TRS1005`, `ORTOFON-FLOKASON`, `STR120`, `STR130`,
 `STR170`, `CTC-300`, `QR2009`, `QR2010`, `XG7001`, `XG7002`, `XG7005`, `DIN45543`,
-`SFC-TR100`.
+`SFC-TR100`, `IZM33S0327`, `GENERIC`.
 
 A record is not needed to find the sweeps, and a file can be analyzed with none: it then
 gets no correction, and `end_f` cannot be `"record"`. A record's name is matched whatever

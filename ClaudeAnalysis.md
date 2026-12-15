@@ -1,6 +1,6 @@
 # SJPlot Signal Processing Pipeline Analysis
 
-This describes the processing in `SJPlot.py` version 19.1.0, stage by stage: what is done to
+This describes the processing in `SJPlot.py` version 19.1.1, stage by stage: what is done to
 the audio, with which numbers, and in which function. It was written by an AI from that
 version's code. Where it differs from the code, the code is right.
 
@@ -170,6 +170,8 @@ the table below. With none, the file's own `riaa_mode` and `riaa_inverse` are us
 | XG-7005 (`XG7005`) | none | both (3, False) | 20 kHz |  |
 | DIN 45543 (`DIN45543`) | treble, inverse (2, True) | bass (1, False) | 20 kHz |  |
 | SFC-TR100 (`SFC-TR100`) | treble, inverse (2, True) | bass (1, False) | 20 kHz |  |
+| ИЗМ33С0327 (`IZM33S0327`) | treble, inverse (2, True) | bass (1, False) | 20 kHz |  |
+| Generic (`GENERIC`) | treble, inverse (2, True) | bass (1, False) | 20 kHz |  |
 
 Three records have processing of their own:
 
