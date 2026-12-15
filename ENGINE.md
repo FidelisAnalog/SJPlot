@@ -598,10 +598,21 @@ page's color table (`spa/src/plot/themeSvg.js`) and dark values beside the other
 
 The CSV is unchanged: a curve with no point at a frequency has a blank there.
 
-**Run time**, measured in Pyodide on QR 2010. Finishing the curves of one file: 5.6 ms
-before, 5.5 ms after when no curve has a gap, and 5.9 against 6.0 ms when four of its
-curves have gaps. The comparison image: no change when no gap is drawn, and 249 against
-266 ms when the gaps are drawn, because more is drawn.
+**Run time**, measured in Pyodide against the engine as it was before gaps were shown, on
+QR 2010 (gaps) and TRS-1007 (none):
+
+| Step | Before | After |
+|---|---|---|
+| Analyzing QR 2010, two sweeps | 966 ms | 963 ms |
+| Finishing one file's curves, no gaps | 5.6 ms | 5.5 ms |
+| Finishing one file's curves, four with gaps | 5.9 ms | 6.0 ms |
+| The standard plot, TRS-1007 | 854 ms | 866 ms |
+| The standard plot, QR 2010, gaps drawn | 905 ms | 901 ms |
+| The comparison image, TRS-1007 | 277 ms | 283 ms |
+| The comparison image, QR 2010, gaps drawn | 293 ms | 307 ms |
+
+Only the last is more than the scatter from one run to the next: an image that draws gaps
+has more to draw.
 
 ### The standard plot's dB ranges
 
