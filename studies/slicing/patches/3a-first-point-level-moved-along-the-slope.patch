@@ -1,0 +1,122 @@
+diff --git a/SJPlot.py b/SJPlot.py
+index 6424841..aec3080 100644
+--- a/SJPlot.py
++++ b/SJPlot.py
+@@ -824,6 +824,7 @@ BANDS = (
+ #   average_by_frequency  the windows that landed on each frequency are averaged, and each point
+ #                         put right for how fast the tone moves there (READS_HIGH_DB)
+ # The harmonics at a band's first points are read from the band below (HARMONIC_CLEAR_LINE).
++# Last, the sweep's first and last point are moved to their own frequency (at_own_frequency).
+ 
+ # The window is tapered: its middle quarter carries 79% of its weight, counting each weight
+ # by its size. Placed back-to-back, windows would look hard at a quarter of the audio and
+@@ -867,6 +868,18 @@ SEARCH_BELOW_LINES = 4
+ # taken off each point, for the tone's speed at the point's frequency (reads_high_db).
+ # On the records, a tone crosses 0.3 of a line at most at 0.2 octave a second, and 2 lines at the
+ # top of QR 2010 (0.67 octave a second, 45 kHz). A harmonic crosses two or three times as many.
++# A point is the average of the windows filed at it, and those are of the tone a little to each side
++# of the point's frequency. At a sweep's first and last point they are all to one side: a sweep that
++# starts at 40 Hz fills its 40 Hz point with windows of 40 to 42.5 Hz and more. Where the level slopes,
++# the point then shows the level of another frequency. The track says what frequency each window is
++# of, so such a point is moved along the slope to its own frequency (at_own_frequency).
++OFF_CENTER = 0.1                # an end point is moved when its windows sit this share of a step, or more, to one side of it,
++OFF_MOST = 0.75                 # and no more than this share: further, and the track and the windows do not agree
++SLOPE_WINDOWS = 6               # the slope is read from at least this many windows, on the point and the one beside it,
++SLOPE_MOST_DB = 30.0            # and a slope steeper than this many dB an octave is not a response's: the point is left,
++MOVE_MOST_DB = 1.0              # as it is when it would be moved by more than this
++EDGE_FIT_S = 1.0                # the tone at a sweep's edge is carried on from the track's readings over this long beside it
++
+ LINES_CROSSED_STEP = 0.5
+ READS_HIGH_DB = (0.0000, 0.0063, 0.0251, 0.0553, 0.0955, 0.1439, 0.1984, 0.2567, 0.3164, 0.3756,
+                  0.4321, 0.4842, 0.5306, 0.5701, 0.6019, 0.6254, 0.6404, 0.6469, 0.6451, 0.6351,
+@@ -916,6 +929,63 @@ def reads_high_db(frequencies, band, speed, times=1):
+     return np.interp(crossed, LINES_CROSSED_STEP*np.arange(len(READS_HIGH_DB)), READS_HIGH_DB)
+ 
+ 
++def _line_through(x, y):
++    """The straight line through points, by least squares: (slope, the line's value at x = 0)."""
++    middle_x, middle_y = x.mean(), y.mean()
++    slope = ((x - middle_x)*(y - middle_y)).sum()/((x - middle_x)**2).sum()
++    return slope, middle_y - slope*middle_x
++
++
++def tone_at(seconds, sweep):
++    """
++    The tone's frequency at given times from a sweep's first sample, from the finder's track.
++
++    The track's own first and last readings are of the sweep's edges and are read differently from
++    the rest, so they are not used: before the second reading and after the last but one, the
++    readings beside them, over EDGE_FIT_S, are carried on at their own rate.
++    """
++    times, frequencies = sweep["track"]
++    seconds = np.asarray(seconds, dtype=float)
++    if len(times) < 8:
++        return np.interp(seconds, times, frequencies)
++    inner, octave = times[1:-1], np.log2(np.maximum(frequencies[1:-1], 1e-9))
++    out = np.interp(seconds, inner, octave)
++    for beyond, beside in ((seconds < inner[0], inner <= inner[0] + EDGE_FIT_S),
++                           (seconds > inner[-1], inner >= inner[-1] - EDGE_FIT_S)):
++        if beyond.any() and beside.sum() >= 4:
++            rate, at_zero = _line_through(inner[beside], octave[beside])
++            out[beyond] = at_zero + rate*seconds[beyond]
++    return 2.0**out
++
++
++def at_own_frequency(point, rows, band, sweep, Fs):
++    """
++    How far to move a sweep's first or last response point, in dB, so that it shows the level at its
++    own frequency and not at the frequency its windows average to (see OFF_CENTER).
++
++    The slope is a straight line, dB against octaves, through the windows filed at the point and at
++    the point beside it, each at the frequency the track gives for its middle.
++
++    In:  point - the point's frequency. rows - its band's windows, the outliers gone. band - the band.
++    Out: dB to add. 0 when the windows sit about the point's own frequency, or when they are too few,
++         too far off or too steep to go by, or the move would be more than MOVE_MOST_DB.
++    """
++    step = band["step"]
++    p = int(round(point/step))
++    near = (rows["line"] >= max(p - 1, band["first"]//step)) & (rows["line"] <= min(p + 1, band["last"]//step))
++    own = rows["line"][near] == p
++    if not own.any():
++        return 0.0
++    octave = np.log2(tone_at((rows["start"][near] + int(Fs/step)/2)/Fs, sweep))
++    level = 20*np.log10(rows["response"][near])
++    off = np.log2(point) - octave[own].mean()           # octaves from the windows' middle to the point
++    share = abs(off)*point*np.log(2)/step               # the same as a share of a step
++    if share < OFF_CENTER or share > OFF_MOST or near.sum() < SLOPE_WINDOWS or np.ptp(octave) <= 0:
++        return 0.0
++    slope = _line_through(octave, level)[0]
++    return float(slope*off) if abs(slope) <= SLOPE_MOST_DB and abs(slope*off) <= MOVE_MOST_DB else 0.0
++
++
+ def band_stretch(sweep, band, Fs):
+     """
+     The part of a sweep in which the tone is in one band, with room to spare, from where the
+@@ -1233,6 +1303,7 @@ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
+     curves = {name: ([], []) for name in CURVE_NAMES}
+     from_below = {"h2": {}, "h3": {}}       # harmonic levels for this band's first points, read in the band below
+     speed = track_speed(sweep)
++    with_points = []                        # the bands that gave the response its points, each with its windows
+     for number, band in enumerate(BANDS):
+         # This band also reads the harmonics for the first points of the band above, so it
+         # is walked far enough to hold them.
+@@ -1256,6 +1327,18 @@ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
+             curves[name][0].extend(f)
+             curves[name][1].extend(a)
+         from_below = harmonics_for_band_above(rows, band, for_above, speed)
++        if len(averaged["response"][0]) > 0:
++            with_points.append((band, rows))
++
++    # The sweep's first and last point, moved to their own frequency. Another curve's point at that
++    # frequency is moved alike, so the four keep their levels against each other there.
++    if len(curves["response"][0]) > 1:
++        for end, (band, rows) in ((0, with_points[0]), (-1, with_points[-1])):
++            point = curves["response"][0][end]
++            move = at_own_frequency(point, rows, band, sweep, Fs)
++            for f, a in curves.values():
++                if len(f) > 0 and f[end] == point:
++                    a[end] += move
+ 
+     record = record_of(file_settings["test_record"])
+     if record and record.get("curve_correction"):

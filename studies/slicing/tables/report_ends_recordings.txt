@@ -1,0 +1,132 @@
+sweeps 90 errors 0 []
+used (full, or flat with 'without RIAA') 89 of 90
+
+== THE 13 RECORDINGS, FIRST POINT ==
+record            ch start(finder) | plotted at: today  real:T1 cut1/cut2  real:S cut1/cut2  windows | level, cut2-cut1: today moved real:T1 left_out(next point) | level vs today: moved real:T1
+STR100            L   40.56 |   40.0   41.63/ 41.81   41.54/ 41.68  P  41.55/ 41.76  11/11 | +0.05 +0.04 +0.02 -0.00 (at 45) | -0.28 -0.35
+STR100            R   41.69 |   40.0   42.07/ 42.06   41.84/ 41.95  P  41.94/ 41.94   6/ 5 | -0.01 -0.02 -0.01 -0.01 (at 45) | -0.33 -0.44
+TRS1007           L   20.31 |   20.0   22.70/ 22.69   21.63/ 21.81  P  22.71/ 22.70  14/15 | -0.14 -0.17 -0.14 -0.05 (at 25) | +0.56 -0.00
+TRS1007           R   20.46 |   20.0   22.19/ 22.33   21.80/ 21.89  P  22.20/ 22.32  11/11 | -0.16 -0.05 -0.16 +0.04 (at 25) | +0.70 -0.00
+QR2009            L   22.47 |   20.0   24.07/ 24.54   23.40/ 23.48  P  24.17/ 24.67   6/ 6 | -0.06 -0.27 -0.06 -0.18 (at 25) | +0.21 -0.00
+QR2009            R   22.43 |   20.0   23.33/ 23.78   22.85/ 23.54  P  23.46/ 23.90   3/ 5 | +0.08 -0.08 +0.08 +0.05 (at 25) | +0.68 -0.00
+QR2010            L   20.72 |   20.0   22.08/ 24.24   21.91/ 23.26  P  22.23/ 24.35   4/ 2 | -0.31 -0.65 -0.31 -0.11 (at 25) | +0.34 +0.00
+QR2010            R   21.00 |   20.0   21.71/ 22.39   20.91/ 22.02  P  21.79/ 22.54   3/ 5 | -0.40 -0.42 -0.40 -0.19 (at 25) | +0.24 +0.00
+SFC-TR100Issue1   L   40.03 |   40.0   41.24/ 41.42   41.03/ 41.26  P  41.19/ 41.45   7/ 7 | +0.04 +0.06 +0.04 -0.02 (at 45) | +0.01 -0.00
+SFC-TR100Issue1   R   39.75 |   40.0   41.54/ 41.53   41.41/ 41.40  P  41.51/ 41.53  10/ 8 | -0.02 -0.02 -0.02 +0.00 (at 45) | +0.14 -0.00
+SFC-TR100Issue2   L   35.68 |   35.0   36.97/ 37.49   36.53/ 37.24  P  37.04/ 37.53   6/ 6 | -0.21 -0.25 -0.21 +0.12 (at 40) | +0.05 -0.00
+SFC-TR100Issue2   R   35.15 |   35.0   37.12/ 38.05   37.07/ 37.74  P  37.25/ 38.11   5/ 4 | +0.05 +0.09 +0.05 -0.10 (at 40) | +0.08 -0.00
+STR120            L  488.05 |  500.0  506.01/506.90  506.06/506.83  P 506.14/507.02  11/ 9 | +0.00 +0.00 +0.00 +0.01 (at 520) | -0.00 -0.00
+STR120            R  511.46 |  500.0  506.05/506.29  507.09/507.72  P 507.17/507.80  11/ 7 | -0.00 -0.00 -0.00 +0.00 (at 520) | +0.01 -0.00
+STR130            L   40.06 |   40.0   41.14/ 41.33   41.02/ 41.07  P  41.13/ 41.30  11/12 | +0.01 +0.01 +0.01 -0.00 (at 45) | -0.01 -0.00
+STR130            R   40.22 |   40.0   41.66/ 41.66   41.58/ 41.32  P  41.55/ 41.52  10/ 9 | +0.04 +0.05 +0.04 -0.01 (at 45) | -0.05 -0.00
+STR170            L   41.72 |   40.0   42.23/ 42.76   41.16/ 42.49  P  42.11/ 42.77   1/ 5 | -0.04 -0.16 -0.04 +0.13 (at 45) | -0.43 -0.00
+STR170            R   41.66 |   40.0   42.27/ 42.37   42.08/ 42.29  P  42.21/ 42.34   4/ 4 | +0.08 +0.07 +0.08 +0.00 (at 45) | -0.32 -0.00
+TRS1005           L 1012.59 | 1000.0  1025.41/1027.51  1024.69/1027.07  P 1024.78/1027.14  126/113 | +0.00 +0.00 +0.00 +0.00 (at 1100) | +0.00 +0.00
+TRS1005           R  961.32 | 1000.0  1023.81/1025.73  1024.00/1025.55  P 1024.07/1025.61  157/143 | +0.00 +0.00 +0.00 +0.00 (at 1100) | +0.00 +0.00
+XG7001            L   19.95 |   20.0   22.39/ 22.66   21.13/ 21.01  P  22.48/ 22.75  15/19 | +0.11 +0.21 +0.11 -0.05 (at 25) | +0.34 -0.00
+XG7001            R   20.04 |   20.0   21.72/ 22.20   21.28/ 21.45  P  21.74/ 22.21  20/18 | +0.02 +0.08 +0.02 +0.00 (at 25) | +0.49 -0.00
+XG7002            L 1001.29 | 1000.0  1014.69/1017.23  1014.86/1016.58  P 1014.90/1016.63  183/172 | +0.00 +0.00 +0.00 +0.00 (at 1100) | +0.00 +0.00
+XG7002            R 1017.60 | 1000.0  1016.10/1018.07  1016.97/1018.01  P 1017.01/1018.07  184/170 | +0.00 +0.00 +0.00 +0.00 (at 1100) | +0.00 +0.00
+XG7005            L   20.16 |   20.0   23.20/ 22.30   21.96/ 20.85  P  23.22/ 22.33  14/15 | +0.01 +0.01 +0.01 +0.01 (at 25) | +0.10 -0.00
+XG7005            R   20.31 |   20.0   22.03/ 22.61   21.43/ 21.68  P  22.01/ 22.65  18/12 | +0.04 +0.10 +0.04 +0.05 (at 25) | +0.18 -0.00
+
+== THE 13 RECORDINGS, LAST POINT (whole sweep) ==
+record            ch end(finder) | plotted at: today  real:T1 cut1/cut2  real:S cut1/cut2  windows | level, cut2-cut1: today moved real:T1 left_out | moved vs today
+STR100            L  20249.3 |   20300   20205.1/ 20210.0   20265.0/ 20270.8  P  20264.1/ 20269.4   6/ 5 | +0.01 +0.01 +0.01 +0.00 (at 20200/20200) | -0.002
+STR100            R  20275.5 |   20200   20188.1/ 20190.7   20188.5/ 20191.2  P  20188.2/ 20191.0  14/14 | +0.01 -0.01 +0.01 +0.12 (at 20100/20200) | +0.011
+TRS1007           L  20259.9 |   20300   20352.9/ 20356.3   20261.2/ 20258.4  P  20260.2/ 20256.7   9/11 | +0.00 -0.01 +0.00 -0.00 (at 20200/20200) | -0.044
+TRS1007           R  20224.4 |   20200   20288.2/ 20288.0   20204.3/ 20205.0  P  20204.3/ 20204.7  32/31 | +0.00 +0.00 +0.00 +0.01 (at 20100/20100) | -0.003
+QR2009            L  20378.3 |   20300   20422.2/ 20422.2   20254.2/ 20254.5  P  20255.0/ 20253.8   4/ 2 | +0.07 +0.07 +0.07 -0.01 (at 20200/20200) | -0.002
+QR2009            R  20344.1 |   20300   20396.0/ 20390.9   20262.4/ 20259.7  P  20262.9/ 20259.5   3/ 4 | +0.01 +0.01 +0.01 -0.00 (at 20200/20200) | -0.002
+QR2010            L  44724.2 |   39900   44811.3/ 44785.7   44280.0/ 44262.1  P  44270.8/ 44251.8   2/ 2 | -3.10 +0.07 +0.07 +0.04 (at 44200/44200) | -3.250
+QR2010            R  45228.1 |   44300   44411.0/ 44402.8   44300.6/ 44287.0  P  44286.3/ 44283.1   3/ 3 | -0.00 -0.00 -0.00 +0.50 (at 44200/44200) | -0.091
+SFC-TR100Issue1   L  21096.0 |   21100   21569.2/ 21575.3   21076.9/ 21077.9  P  21076.7/ 21076.9  60/59 | +0.00 +0.00 +0.00 +0.01 (at 21000/21000) | -0.001
+SFC-TR100Issue1   R  21139.9 |   21100   21498.4/ 21504.8   21095.4/ 21097.0  P  21094.4/ 21096.9  62/59 | +0.00 +0.00 +0.00 -0.00 (at 21000/21000) | -0.001
+SFC-TR100Issue2   L  19967.5 |   20000   19947.7/ 19944.3   19951.5/ 19946.3  P  19945.9/ 19945.3   1/ 1 | +0.01 -0.01 +0.01 -0.00 (at 19900/19900) | -0.022
+SFC-TR100Issue2   R  19969.6 |   20000   19974.5/ 19971.1   19963.5/ 19959.3  P  19961.8/ 19957.7   3/ 3 | +0.02 +0.02 +0.02 -0.00 (at 19900/19900) | +0.003
+STR120            L  47652.1 |   47600   47474.5/ 47480.3   47574.2/ 47576.7  P  47570.9/ 47575.5   4/ 2 | -0.17 -0.17 +0.05 +0.12 (at 47500/47500) | -0.005
+STR120            R  47660.6 |   47600   47323.1/ 47482.6   47525.1/ 47534.7  P  47520.3/ 47531.9   2/ 2 | -0.90 -0.90 -2.19 +0.15 (at 47500/47500) | -0.004
+STR130            L  20123.0 |   20100   20100.7/ 20102.5   20081.4/ 20084.4  P  20080.8/ 20083.9   8/ 8 | +0.00 +0.00 +0.00 +0.00 (at 20100/20100) | -0.004
+STR130            R  19954.4 |   19900   19864.2/ 19863.7   19895.4/ 19895.1  P  19895.4/ 19895.0  29/28 | +0.00 -0.00 +0.00 -0.00 (at 19800/19800) | -0.020
+STR170            L  20072.8 |   20100   20056.3/ 20057.9   20066.9/ 20069.2  P  20065.1/ 20067.6   6/ 4 | -0.00 +0.03 -0.00 -0.02 (at 20000/20000) | -0.007
+STR170            R  20225.7 |   20200   20160.2/ 20165.7   20182.8/ 20186.8  P  20182.5/ 20186.6  19/18 | +0.01 +0.01 +0.01 -0.00 (at 20100/20100) | -0.002
+TRS1005           L  46757.0 |   46700   46752.0/ 46744.5   46660.0/ 46645.8  P  46647.2/ 46633.6   1/ 1 | +0.53 +0.53 +0.53 +0.78 (at 46600/46600) | -0.012
+TRS1005           R  46748.4 |   46800   46742.8/ 46705.4   46748.8/ 46712.6  P  46745.5/ 46714.6   3/ 7 | +1.39 +1.40 +1.39 -0.81 (at 46700/46700) | -0.010
+XG7001            L  20044.4 |   20000   20241.9/ 20235.8   19994.0/ 19988.9  P  19993.5/ 19988.7  14/15 | +0.01 +0.01 +0.01 -0.01 (at 19900/19900) | -0.004
+XG7001            R  20117.4 |   20100   20173.6/ 20163.9   20047.9/ 20040.9  P  20043.5/ 20039.3   1/ 1 | +0.22 +0.36 +0.22 +0.00 (at 20000/20000) | -0.002
+XG7002            L  47650.3 |   47600   47627.3/ 47636.3   47591.1/ 47591.9  P  47589.0/ 47589.4   5/ 4 | -0.00 -0.01 -0.00 -0.00 (at 47500/47500) | -0.024
+XG7002            R  47652.2 |   47600   47681.9/ 47669.5   47594.4/ 47584.7  P  47591.4/ 47579.6   4/ 4 | +0.11 +0.10 +0.11 -0.01 (at 47500/47500) | -0.022
+XG7005            L  19500.3 |   19500   19595.3/ 19595.3   19492.6/ 19493.5  P  19492.5/ 19493.3  24/23 | -0.00 -0.00 -0.00 +0.00 (at 19400/19400) | -0.003
+XG7005            R  19485.3 |   19500   19641.2/ 19641.2   19483.1/ 19484.0  P  19483.0/ 19483.7  18/17 | +0.00 +0.00 +0.00 -0.00 (at 19400/19400) | -0.003
+
+== STR 100 and TRS-1007, EVERY FILE USED ==
+
+STR100: 18 sweeps in 13 files; finder's start 40.02..40.40..41.69 Hz
+  today's first point: {40.0: 18}
+  first point 40 Hz, 18 sweeps with it in both cuts:
+    real:T1: plotted at 41.39..41.69..42.07 Hz (lowest, median, highest); between two cuts it differs by median 0.06, at most 0.18 Hz
+    real:S: plotted at 41.17..41.54..41.84 Hz (lowest, median, highest); between two cuts it differs by median 0.08, at most 0.19 Hz
+    real:P: plotted at 41.27..41.60..41.94 Hz (lowest, median, highest); between two cuts it differs by median 0.09, at most 0.21 Hz
+    track minus phase reading: median +0.10, from +0.05 to +0.13 Hz; lines-beside reading minus phase reading: median -0.09, from -0.11 to -0.01
+    track minus windows' own: median +0.18, from +0.09 to +0.23 Hz; windows in the point 6..11
+    level between two cuts, today   : median 0.017, at most 0.054 dB, over 0.05 in 1 of 18
+    level between two cuts, moved   : median 0.018, at most 0.041 dB, over 0.05 in 0 of 18
+    level between two cuts, real:T1 : median 0.014, at most 0.021 dB, over 0.05 in 0 of 18
+    level between two cuts, real:S  : median 0.015, at most 0.036 dB, over 0.05 in 0 of 18
+    level between two cuts, real:P  : median 0.011, at most 0.024 dB, over 0.05 in 0 of 18
+    level between two cuts, left_out: median 0.014, at most 0.052 dB, over 0.05 in 1 of 18
+    against today: moved changes the level by median -0.29 (-0.35..-0.27); real:T1 by -0.36 (-0.44..-0.30); slope version left it alone in 0
+    left out in 18 of 18; then the curve starts at [45.0]
+  last point today: {20200.0: 11, 20300.0: 7}; finder's end 20198..20276
+    real:T1: plotted -94.9..+0.4..+56.0 Hz from today's; between two cuts median 3.1, at most 7.7 Hz
+    real:S: plotted -62.1..-22.0..+1.4 Hz from today's; between two cuts median 2.2, at most 6.0 Hz
+    real:P: plotted -64.3..-22.6..+1.4 Hz from today's; between two cuts median 2.2, at most 6.0 Hz
+    last level between two cuts, today   : median 0.002, at most 0.115 dB
+    last level between two cuts, moved   : median 0.003, at most 0.119 dB
+    last level between two cuts, real:T1 : median 0.002, at most 0.115 dB
+    last level between two cuts, real:S  : median 0.002, at most 0.115 dB
+    last level between two cuts, real:P  : median 0.002, at most 0.115 dB
+    last level between two cuts, left_out: median 0.003, at most 0.122 dB
+  the first band's points in order: how far the middle of their windows' frequency is from the point, as a share of a step (median, lowest..highest):
+    track        #1 +0.34 (+0.28..+0.41)  #2 -0.01 (-0.04..+0.02)
+    lines beside #1 +0.31 (+0.23..+0.37)  #2 -0.00 (-0.04..+0.02)
+    phase        #1 +0.32 (+0.25..+0.39)  #2 -0.01 (-0.04..+0.02)
+  the last points, last first, the same:
+    track        #1 +0.00 (-0.95..+0.56)  #2 -0.00 (-0.41..+0.55)  #3 -0.01 (-0.32..+0.44)  #4 -0.01 (-0.38..+0.45)  #5 +0.07 (-0.31..+0.48)  #6 +0.02 (-0.15..+0.71)
+    lines beside #1 -0.22 (-0.62..+0.01)  #2 -0.01 (-0.19..+0.12)  #3 +0.05 (-0.09..+0.14)  #4 -0.07 (-0.21..+0.10)  #5 +0.11 (-0.13..+0.17)  #6 -0.08 (-0.24..+0.04)
+    phase        #1 -0.23 (-0.64..+0.01)  #2 -0.01 (-0.20..+0.12)  #3 +0.05 (-0.10..+0.15)  #4 -0.07 (-0.21..+0.10)  #5 +0.11 (-0.13..+0.17)  #6 -0.08 (-0.25..+0.03)
+
+TRS1007: 49 sweeps in 48 files; finder's start 20.31..21.05..134.15 Hz
+  today's first point: {20.0: 48, 140.0: 1}
+  first point 20 Hz, 48 sweeps with it in both cuts:
+    real:T1: plotted at 21.65..21.99..22.70 Hz (lowest, median, highest); between two cuts it differs by median 0.11, at most 0.62 Hz
+    real:S: plotted at 21.04..21.74..22.17 Hz (lowest, median, highest); between two cuts it differs by median 0.13, at most 0.65 Hz
+    real:P: plotted at 21.64..21.98..22.71 Hz (lowest, median, highest); between two cuts it differs by median 0.11, at most 0.64 Hz
+    track minus phase reading: median -0.00, from -0.06 to +0.07 Hz; lines-beside reading minus phase reading: median -0.25, from -1.08 to -0.06
+    track minus windows' own: median +0.25, from +0.04 to +1.07 Hz; windows in the point 7..16
+    level between two cuts, today   : median 0.059, at most 0.284 dB, over 0.05 in 27 of 48
+    level between two cuts, moved   : median 0.059, at most 0.218 dB, over 0.05 in 26 of 48
+    level between two cuts, real:T1 : median 0.059, at most 0.284 dB, over 0.05 in 27 of 48
+    level between two cuts, real:S  : median 0.059, at most 0.284 dB, over 0.05 in 27 of 48
+    level between two cuts, real:P  : median 0.059, at most 0.284 dB, over 0.05 in 27 of 48
+    level between two cuts, left_out: median 0.032, at most 0.126 dB, over 0.05 in 13 of 48
+    against today: moved changes the level by median +0.53 (+0.30..+0.80); real:T1 by -0.00 (-0.00..-0.00); slope version left it alone in 0
+    left out in 48 of 48; then the curve starts at [25.0]
+  last point today: {19900.0: 1, 20000.0: 11, 20100.0: 12, 20200.0: 9, 20300.0: 16}; finder's end 19929..20292
+    real:T1: plotted +9.0..+93.8..+347.8 Hz from today's; between two cuts median 3.4, at most 27.5 Hz
+    real:S: plotted -51.9..-32.3..+17.0 Hz from today's; between two cuts median 0.8, at most 2.8 Hz
+    real:P: plotted -53.2..-32.5..+16.8 Hz from today's; between two cuts median 0.6, at most 3.6 Hz
+    last level between two cuts, today   : median 0.002, at most 0.035 dB
+    last level between two cuts, moved   : median 0.002, at most 0.035 dB
+    last level between two cuts, real:T1 : median 0.002, at most 0.035 dB
+    last level between two cuts, real:S  : median 0.002, at most 0.035 dB
+    last level between two cuts, real:P  : median 0.002, at most 0.035 dB
+    last level between two cuts, left_out: median 0.003, at most 0.061 dB
+  the first band's points in order: how far the middle of their windows' frequency is from the point, as a share of a step (median, lowest..highest):
+    track        #1 +0.39 (+0.10..+0.54)  #2 -0.05 (-0.15..+0.03)  #3 -0.02 (-0.12..+0.09)  #4 -0.03 (-0.11..+0.06)  #5 -0.02 (-0.08..+0.03)  #6 +0.01 (-0.15..+0.07)  #7 -0.03 (-0.03..-0.03)  #8 +0.00 (+0.00..+0.00)
+    lines beside #1 +0.35 (+0.09..+0.43)  #2 -0.04 (-0.15..+0.04)  #3 -0.02 (-0.11..+0.07)  #4 -0.03 (-0.11..+0.05)  #5 -0.02 (-0.08..+0.04)  #6 +0.01 (-0.15..+0.07)  #7 -0.03 (-0.03..-0.03)  #8 +0.00 (+0.00..+0.00)
+    phase        #1 +0.40 (+0.10..+0.54)  #2 -0.04 (-0.15..+0.03)  #3 -0.02 (-0.12..+0.09)  #4 -0.03 (-0.10..+0.06)  #5 -0.02 (-0.08..+0.03)  #6 +0.00 (-0.16..+0.07)  #7 -0.03 (-0.03..-0.03)  #8 +0.00 (+0.00..+0.00)
+  the last points, last first, the same:
+    track        #1 +0.93 (-0.61..+3.48)  #2 +0.61 (-0.45..+1.89)  #3 +0.03 (-0.44..+0.50)  #4 -0.03 (-0.41..+0.48)  #5 -0.03 (-0.30..+0.37)  #6 -0.02 (-0.23..+0.31)
+    lines beside #1 -0.32 (-0.93..+0.17)  #2 +0.11 (-0.17..+0.26)  #3 -0.06 (-0.18..+0.16)  #4 -0.02 (-0.23..+0.14)  #5 -0.03 (-0.15..+0.11)  #6 +0.03 (-0.24..+0.26)
+    phase        #1 -0.33 (-1.04..+0.17)  #2 +0.11 (-0.18..+0.26)  #3 -0.06 (-0.19..+0.15)  #4 -0.03 (-0.22..+0.14)  #5 -0.03 (-0.15..+0.09)  #6 +0.03 (-0.22..+0.24)

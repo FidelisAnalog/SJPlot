@@ -1,0 +1,55 @@
+what the finder made of each sweep (clean and noisy runs): sweeps found; the one used: start and end against the truth (s), first and last frequency
+  linear    99.9 up   TRS1007 s1  200.0 s long: found 1; start -2.000 s, end +0.000 s, 7.0 to 20000.0 Hz
+  linear    99.9 up   TRS1007 s2  200.0 s long: found 1; start -2.000 s, end +0.000 s, 11.4 to 19946.1 Hz
+  linear    99.9 up   TRS1007 s3  200.0 s long: found 1; start -2.000 s, end +0.000 s, 8.6 to 20000.2 Hz
+  linear    99.9 up   clean   s1  200.0 s long: found 1; start -0.226 s, end +0.000 s, 17.5 to 19997.0 Hz
+  linear   199.8 up   TRS1007 s1  100.0 s long: found 1; start -2.000 s, end +0.000 s, 7.0 to 20001.0 Hz
+  linear   199.8 up   TRS1007 s2  100.0 s long: found 1; start -2.000 s, end +0.000 s, 11.8 to 20004.3 Hz
+  linear   199.8 up   TRS1007 s3  100.0 s long: found 1; start -2.000 s, end +0.000 s, 7.6 to 19999.6 Hz
+  linear   199.8 up   clean   s1  100.0 s long: found 1; start -0.255 s, end +0.000 s, 19.9 to 19995.9 Hz
+  linear   399.6 up   TRS1007 s1   50.0 s long: found 1; start -2.000 s, end +0.000 s, 11.7 to 19998.9 Hz
+  linear   399.6 up   TRS1007 s2   50.0 s long: found 1; start -2.000 s, end +0.000 s, 5.8 to 20118.0 Hz
+  linear   399.6 up   TRS1007 s3   50.0 s long: found 1; start +0.065 s, end +0.000 s, 30.5 to 19996.9 Hz
+  linear   399.6 up   clean   s1   50.0 s long: found 1; start -0.253 s, end +0.000 s, 25.2 to 19996.0 Hz
+  linear   999.0 up   TRS1007 s1   20.0 s long: found 1; start +0.093 s, end +0.000 s, 81.9 to 20003.7 Hz
+  linear   999.0 up   TRS1007 s2   20.0 s long: found 1; start +0.094 s, end +0.000 s, 82.0 to 19999.1 Hz
+  linear   999.0 up   TRS1007 s3   20.0 s long: found 1; start +0.093 s, end +0.000 s, 82.0 to 19998.4 Hz
+  linear   999.0 up   clean   s1   20.0 s long: found 1; start -0.066 s, end +0.000 s, 82.0 to 19996.4 Hz
+  log        0.2 up   TRS1007 s1   49.8 s long: found 1; start -2.000 s, end -0.000 s, 18.7 to 19990.3 Hz
+  log        0.2 up   TRS1007 s2   49.8 s long: found 1; start -0.015 s, end -0.000 s, 17.9 to 19993.4 Hz
+  log        0.2 up   TRS1007 s3   49.8 s long: found 1; start -0.011 s, end -0.000 s, 20.2 to 19991.7 Hz
+  log        0.2 up   clean   s1   49.8 s long: found 1; start -0.084 s, end +0.000 s, 17.9 to 19991.2 Hz
+  log        1.0 up   TRS1007 s1   10.0 s long: found 1; start -2.000 s, end -0.000 s, 6.8 to 20004.7 Hz
+  log        1.0 up   TRS1007 s2   10.0 s long: found 1; start -2.000 s, end -0.000 s, 7.3 to 19986.6 Hz
+  log        1.0 up   TRS1007 s3   10.0 s long: found 1; start -2.000 s, end -0.000 s, 7.2 to 19970.0 Hz
+  log        1.0 up   clean   s1   10.0 s long: found 1; start -2.000 s, end +0.000 s, 15.8 to 20000.6 Hz
+  log        1.5 up   TRS1007 s1    6.6 s long: found 1; start -2.000 s, end -0.000 s, 7.5 to 19972.4 Hz
+  log        1.5 up   TRS1007 s2    6.6 s long: found 1; start -2.000 s, end -0.000 s, 4.7 to 19982.5 Hz
+  log        1.5 up   TRS1007 s3    6.6 s long: found 1; start -2.000 s, end -0.000 s, 7.8 to 19978.0 Hz
+  log        1.5 up   clean   s1    6.6 s long: found 1; start -0.127 s, end +0.000 s, 18.3 to 19983.6 Hz
+  log        2.0 up   TRS1007 s1    5.0 s long: found 1; start -2.000 s, end -0.000 s, 7.9 to 19947.8 Hz
+  log        2.0 up   TRS1007 s2    5.0 s long: found 1; start -2.000 s, end -0.000 s, 6.8 to 19973.5 Hz
+  log        2.0 up   TRS1007 s3    5.0 s long: found 1; start -2.000 s, end -0.000 s, 8.5 to 19972.0 Hz
+  log        2.0 up   clean   s1    5.0 s long: found 1; start -2.000 s, end +0.000 s, 14.6 to 19995.3 Hz
+  log        2.5 up   TRS1007 s1    4.0 s long: NOT FOUND (No sweep was found in this file.)
+  log        2.5 up   TRS1007 s2    4.0 s long: NOT FOUND (No sweep was found in this file.)
+  log        2.5 up   TRS1007 s3    4.0 s long: NOT FOUND (No sweep was found in this file.)
+  log        2.5 up   clean   s1    4.0 s long: NOT FOUND (No sweep was found in this file.)
+  log        3.0 up   TRS1007 s1    3.3 s long: NOT FOUND (No sweep was found in this file.)
+  log        3.0 up   TRS1007 s2    3.3 s long: NOT FOUND (No sweep was found in this file.)
+  log        3.0 up   TRS1007 s3    3.3 s long: NOT FOUND (No sweep was found in this file.)
+  log        3.0 up   clean   s1    3.3 s long: NOT FOUND (No sweep was found in this file.)
+  log        4.0 up   TRS1007 s1    2.5 s long: NOT FOUND (No sweep was found in this file.)
+  log        4.0 up   TRS1007 s2    2.5 s long: NOT FOUND (No sweep was found in this file.)
+  log        4.0 up   TRS1007 s3    2.5 s long: NOT FOUND (No sweep was found in this file.)
+  log        4.0 up   clean   s1    2.5 s long: NOT FOUND (No sweep was found in this file.)
+  log        6.0 up   TRS1007 s1    1.7 s long: NOT FOUND (No sweep was found in this file.)
+  log        6.0 up   TRS1007 s2    1.7 s long: NOT FOUND (No sweep was found in this file.)
+  log        6.0 up   TRS1007 s3    1.7 s long: NOT FOUND (No sweep was found in this file.)
+  log        6.0 up   clean   s1    1.7 s long: NOT FOUND (No sweep was found in this file.)
+  log        0.2 down TRS1007 s1   49.8 s long: found 1; start +0.000 s, end +0.011 s, 19988.4 to 15.7 Hz
+  log        0.2 down clean   s1   49.8 s long: found 1; start +0.000 s, end +2.000 s, 19989.5 to 15.5 Hz
+  log        1.0 down TRS1007 s1   10.0 s long: found 1; start +0.000 s, end +2.000 s, 19996.9 to 6.6 Hz
+  log        1.0 down clean   s1   10.0 s long: found 1; start -0.000 s, end +0.033 s, 19993.5 to 17.1 Hz
+  log        2.0 down TRS1007 s1    5.0 s long: found 1; start +0.000 s, end +2.000 s, 19976.8 to 6.2 Hz
+  log        2.0 down clean   s1    5.0 s long: found 1; start +0.000 s, end +0.087 s, 19997.7 to 18.2 Hz

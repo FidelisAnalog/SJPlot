@@ -1,0 +1,165 @@
+diff --git a/SJPlot.py b/SJPlot.py
+index 5f7def3..e2d97f9 100644
+--- a/SJPlot.py
++++ b/SJPlot.py
+@@ -820,7 +820,8 @@ BANDS = (
+ #   band_stretch          the part of the sweep in which the tone is in the band; only that is walked
+ #   measure_windows       every window of that part, measured; nothing left out, nothing averaged
+ #   drop_outlier_windows  the windows that are not the sweep are taken out
+-#   average_by_frequency  the windows that landed on each frequency are averaged
++#   average_by_frequency  the windows that landed on each frequency are averaged, and each point
++#                         put right for how fast the tone moves there (READS_HIGH_DB)
+ # The harmonics at a band's first points are read from the band below (HARMONIC_CLEAR_LINE).
+ 
+ # The window is tapered: its middle quarter carries 79% of its weight, counting each weight
+@@ -849,6 +850,20 @@ LEVEL_TIMES = 4                 # and further than this many times their own sca
+ # used only when its tone is on this line or higher.
+ HARMONIC_CLEAR_LINE = 7
+ 
++# The tone moves while a window lasts, and the window then reads it a little high: its weights are
++# small and negative toward its two ends, and there a moving tone is out of step with itself. How high
++# depends only on how many of the window's own lines the tone crosses while the window lasts, and the
++# finder's track says how fast the tone moves. READS_HIGH_DB is how high, in dB, for 0, 0.5, 1, 1.5 ...
++# lines crossed: the reading on the strongest line, averaged over where the tone sits between two
++# lines. Worked out from the window itself (ft_window), and the same for every window length. It is
++# taken off each point, for the tone's speed at the point's frequency (reads_high_db).
++# On the records, a tone crosses 0.3 of a line at most at 0.2 octave a second, and 2 lines at the
++# top of QR 2010 (0.67 octave a second, 45 kHz). A harmonic crosses two or three times as many.
++LINES_CROSSED_STEP = 0.5
++READS_HIGH_DB = (0.0000, 0.0063, 0.0251, 0.0553, 0.0955, 0.1439, 0.1984, 0.2567, 0.3164, 0.3756,
++                 0.4321, 0.4842, 0.5306, 0.5701, 0.6019, 0.6254, 0.6404, 0.6469, 0.6451, 0.6351,
++                 0.6176, 0.5930, 0.5620, 0.5251, 0.4829)
++
+ def ft_window(n):
+     a0, a1, a2, a3, a4 = 0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368
+     x = np.arange(n)
+@@ -857,6 +872,42 @@ def ft_window(n):
+     return w
+ 
+ 
++def track_speed(sweep):
++    """
++    How fast the tone moves along a sweep, from the finder's track.
++
++    Out: (frequencies in rising order, Hz a second at each): the track's readings, with the speed at
++         each read across TRACK_SLOPE_HALF_S each side. The track's first and last readings are of
++         the sweep's two edges; the speed there is that of the readings beside them.
++    """
++    times, frequencies = sweep["track"]
++    n = len(times)
++    if n < 3:
++        return np.asarray(frequencies, dtype=float), np.zeros(n)
++    octave = np.log2(np.maximum(frequencies, 1e-9))
++    reach = max(1, int(round(TRACK_SLOPE_HALF_S/TRACK_FRAME_S)))
++    before = np.clip(np.arange(n) - reach, 1, n - 2)
++    after = np.clip(np.arange(n) + reach, 1, n - 2)
++    apart = times[after] - times[before]
++    octaves_per_second = np.where(apart > 0, (octave[after] - octave[before])/np.where(apart > 0, apart, 1), 0.0)
++    order = np.argsort(frequencies)
++    return frequencies[order], (abs(octaves_per_second)*np.log(2)*frequencies)[order]
++
++
++def reads_high_db(frequencies, band, speed, times=1):
++    """
++    How much too high a band's windows read at given frequencies, in dB, for how fast the tone moves
++    there (READS_HIGH_DB). A window of 1/step seconds has a line every `step` Hz, so a tone moving at
++    v Hz a second crosses v/step/step of its lines while it lasts.
++
++    In:  frequencies - of the tone. band - one of BANDS. speed - from track_speed.
++         times - 1 for the tone itself; 2 or 3 for its 2nd or 3rd harmonic, which moves that much faster.
++    Out: dB, one per frequency.
++    """
++    crossed = times*np.interp(frequencies, speed[0], speed[1])/band["step"]**2
++    return np.interp(crossed, LINES_CROSSED_STEP*np.arange(len(READS_HIGH_DB)), READS_HIGH_DB)
++
++
+ def band_stretch(sweep, band, Fs):
+     """
+     The part of a sweep in which the tone is in one band, with room to spare, from where the
+@@ -1056,15 +1107,20 @@ def bin_and_average(f, a, minf, maxf, fstep):
+     return f_out, a_out
+ 
+ 
+-def average_by_frequency(rows, band):
++# How many times faster than the tone each curve's own tone moves: the harmonics are at 2 and 3 times its frequency.
++MOVES_TIMES = {"response": 1, "crosstalk": 1, "h2": 2, "h3": 3}
++
++
++def average_by_frequency(rows, band, speed):
+     """
+     Turn one band's rows into its four curves.
+ 
+     Only windows whose strongest line lies inside the band are used. The windows that
+     landed on each frequency are averaged, in time order, and the band's offset taken off.
+     The band's own first and last frequencies count, for the harmonics as for the response.
++    Each point is then put right for how fast the tone moves there (reads_high_db).
+ 
+-    In:  rows - from measure_windows, at the band's step. band - one of BANDS.
++    In:  rows - from measure_windows, at the band's step. band - one of BANDS. speed - from track_speed.
+     Out: a dict, curve name -> (frequencies, levels in dB)
+     """
+     first, last, step = band["first"], band["last"], band["step"]
+@@ -1074,7 +1130,8 @@ def average_by_frequency(rows, band):
+     for name in CURVE_NAMES:
+         use = inside & ~np.isnan(rows[name])
+         f, a = bin_and_average(rows["line"][use] * step, rows[name][use], first, last, step)
+-        curves[name] = (f, [amp - band["offset"] for amp in a])
++        high = reads_high_db(f, band, speed, MOVES_TIMES[name]) if len(f) > 0 else []
++        curves[name] = (f, [amp - band["offset"] - too_high for amp, too_high in zip(a, high)])
+     return curves
+ 
+ 
+@@ -1086,21 +1143,24 @@ def unclear_frequencies(band):
+     return [f for f in range(band["first"], band["last"] + 1, band["step"]) if f//band["step"] < HARMONIC_CLEAR_LINE]
+ 
+ 
+-def harmonics_for_band_above(rows, band, frequencies):
++def harmonics_for_band_above(rows, band, frequencies, speed):
+     """
+     The harmonic levels at some of the next band's frequencies, read from this band's
+     windows. They are longer, so the same tone sits on a higher line and the harmonics stand
+     clear. Only windows whose strongest line is exactly the frequency are used.
+ 
+     In:  rows - this band's, with the outlier windows gone. frequencies - from unclear_frequencies.
+-    Out: a dict, "h2" and "h3" -> {frequency: level in dB, this band's offset taken off}
++         speed - from track_speed.
++    Out: a dict, "h2" and "h3" -> {frequency: level in dB, this band's offset taken off, and put
++         right for how fast the tone moves there}
+     """
+     levels = {"h2": {}, "h3": {}}
+     for name in levels:
+         for f in frequencies:
+             use = (rows["line"]*band["step"] == f) & ~np.isnan(rows[name])
+             if use.any():
+-                levels[name][f] = 20*np.log10(np.mean(rows[name][use])) - band["offset"]
++                levels[name][f] = (20*np.log10(np.mean(rows[name][use])) - band["offset"]
++                                   - float(reads_high_db(f, band, speed, MOVES_TIMES[name])))
+     return levels
+ 
+ 
+@@ -1158,6 +1218,7 @@ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
+ 
+     curves = {name: ([], []) for name in CURVE_NAMES}
+     from_below = {"h2": {}, "h3": {}}       # harmonic levels for this band's first points, read in the band below
++    speed = track_speed(sweep)
+     for number, band in enumerate(BANDS):
+         # This band also reads the harmonics for the first points of the band above, so it
+         # is walked far enough to hold them.
+@@ -1168,7 +1229,7 @@ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
+             continue
+         rows = measure_windows(sweep, Fs, band["step"], *stretch)
+         rows = drop_outlier_windows(rows, band, sweep)
+-        averaged = average_by_frequency(rows, band)
++        averaged = average_by_frequency(rows, band, speed)
+         for name, (f, a) in averaged.items():
+             if name in from_below:
+                 # Harmonics: this band's own readings from HARMONIC_CLEAR_LINE up; below it,
+@@ -1179,7 +1240,7 @@ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
+                 f, a = [x for x, _ in lent + clear], [y for _, y in lent + clear]
+             curves[name][0].extend(f)
+             curves[name][1].extend(a)
+-        from_below = harmonics_for_band_above(rows, band, for_above)
++        from_below = harmonics_for_band_above(rows, band, for_above, speed)
+ 
+     record = record_of(file_settings["test_record"])
+     if record and record.get("curve_correction"):

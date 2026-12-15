@@ -1,0 +1,31 @@
+diff --git a/SJPlot.py b/SJPlot.py
+index 6424841..5c39448 100644
+--- a/SJPlot.py
++++ b/SJPlot.py
+@@ -824,6 +824,7 @@ BANDS = (
+ #   average_by_frequency  the windows that landed on each frequency are averaged, and each point
+ #                         put right for how fast the tone moves there (READS_HIGH_DB)
+ # The harmonics at a band's first points are read from the band below (HARMONIC_CLEAR_LINE).
++# Last, the sweep's first and last point are left out (see analyze_sweep).
+ 
+ # The window is tapered: its middle quarter carries 79% of its weight, counting each weight
+ # by its size. Placed back-to-back, windows would look hard at a quarter of the audio and
+@@ -1257,6 +1258,18 @@ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
+             curves[name][1].extend(a)
+         from_below = harmonics_for_band_above(rows, band, for_above, speed)
+ 
++    # A point is the average of the windows filed at it, and those are of the tone a little to each
++    # side of the point's frequency. At a sweep's first and last point they are all to one side: a
++    # sweep that starts at 40 Hz fills its 40 Hz point with windows of the tone at 40 to 42.5 Hz and
++    # more. Where the level slopes, what they read is not the level at 40 Hz. So those two points are
++    # not given, and neither is any other curve's point at their frequency.
++    if len(curves["response"][0]) > 2:
++        for end in (0, -1):
++            point = curves["response"][0][end]
++            for f, a in curves.values():
++                if len(f) > 0 and f[end] == point:
++                    del f[end], a[end]
++
+     record = record_of(file_settings["test_record"])
+     if record and record.get("curve_correction"):
+         for f, a in curves.values():

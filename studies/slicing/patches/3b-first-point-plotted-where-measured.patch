@@ -1,0 +1,223 @@
+diff --git a/SJPlot.py b/SJPlot.py
+index 6424841..2511b38 100644
+--- a/SJPlot.py
++++ b/SJPlot.py
+@@ -47,7 +47,8 @@ A curve is its own list of frequencies and its levels:
+     {"f": [...], "db": [...]}
+ 
+ The four curves of one sweep never share a frequency list: the harmonics start later and
+-stop earlier than the response.
++stop earlier than the response. A sweep's first and last point are at the frequency they
++were measured at, to two decimals; every other point is at a frequency of BANDS.
+ 
+ A measurement is one sweep's four curves, by name, with what is known about the file.
+ It is plain data that can be written as JSON:
+@@ -824,6 +825,7 @@ BANDS = (
+ #   average_by_frequency  the windows that landed on each frequency are averaged, and each point
+ #                         put right for how fast the tone moves there (READS_HIGH_DB)
+ # The harmonics at a band's first points are read from the band below (HARMONIC_CLEAR_LINE).
++# Last, the sweep's first and last point are put at the frequency they were measured at (measured_frequency).
+ 
+ # The window is tapered: its middle quarter carries 79% of its weight, counting each weight
+ # by its size. Placed back-to-back, windows would look hard at a quarter of the audio and
+@@ -872,6 +874,15 @@ READS_HIGH_DB = (0.0000, 0.0063, 0.0251, 0.0553, 0.0955, 0.1439, 0.1984, 0.2567,
+                  0.4321, 0.4842, 0.5306, 0.5701, 0.6019, 0.6254, 0.6404, 0.6469, 0.6451, 0.6351,
+                  0.6176, 0.5930, 0.5620, 0.5251, 0.4829)
+ 
++# A point is the average of the windows filed at it, and those are of the tone a little to each side
++# of the point's frequency. At a sweep's first and last point they are all to one side: a sweep that
++# starts at 40 Hz fills its 40 Hz point with windows of the tone at 40 to 42.5 Hz and more. Where the
++# level slopes, what they read is not the level at 40 Hz. The level is left as it was read, and the
++# point is put at the frequency it was read at: the tone's frequency, averaged over the point's windows
++# and read from the windows themselves (measured_frequency). The sweep's other curves have their point
++# at that frequency too. Every other point keeps its frequency of BANDS: its windows lie to both sides.
++END_FREQUENCY_DECIMALS = 2      # a first or last point's frequency is kept to this many decimals of a Hz
++
+ def ft_window(n):
+     a0, a1, a2, a3, a4 = 0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368
+     x = np.arange(n)
+@@ -916,6 +927,50 @@ def reads_high_db(frequencies, band, speed, times=1):
+     return np.interp(crossed, LINES_CROSSED_STEP*np.arange(len(READS_HIGH_DB)), READS_HIGH_DB)
+ 
+ 
++def measured_frequency(point, rows, band, Fs):
++    """
++    The frequency a point was measured at: the tone's frequency, averaged over the windows filed at
++    the point. For a sweep's first and last point (see END_FREQUENCY_DECIMALS).
++
++    It is read from the windows themselves. A window and the next one, a quarter of a length on, hear
++    nearly the same stretch of the tone, and from the one to the other the tone's phase turns by its
++    frequency times the time between them. So two such windows give the tone's frequency between
++    them. Each of the point's windows is read with the window before it and with the window after
++    it, where the outlier rules kept that window, and its two readings are averaged.
++
++    In:  point - the point's frequency. rows - its band's windows, the outliers gone. band - the band.
++    Out: Hz. The point's own frequency when none of its windows has a kept window beside it.
++    """
++    step = band["step"]
++    hop = int(Fs/step)//WINDOWS_PER_LENGTH
++    own = np.nonzero(rows["line"] == int(round(point/step)))[0]
++    if len(own) == 0:
++        return float(point)
++    near = slice(max(own[0] - 1, 0), own[-1] + 2)           # the point's windows, and one before and one after
++    start, line = rows["start"][near], rows["line"][near]
++    # The tone's phase at each window's middle. A spectrum's phases count from the window's first
++    # sample; half a window on, a tone on that line has turned by this much more.
++    F = int(Fs/step)
++    phase = np.angle(rows["tone"][near]) + 2*np.pi*line*((F - 1)/2)/F
++
++    # Each window to the next. Where the two filed the tone says its frequency to within two steps,
++    # and the phase says the rest: how much further it turned than a tone at that frequency would.
++    filed = (line[1:] + line[:-1])/2*step
++    further = np.diff(phase) - 2*np.pi*filed*hop/Fs
++    further -= 2*np.pi*np.round(further/(2*np.pi))          # whole turns do not count
++    between = np.where(np.diff(start) == hop, filed + further*Fs/(2*np.pi*hop), np.nan)
++
++    # Each of the point's windows: its reading with the window before and with the window after.
++    reading = np.concatenate(([np.nan], between, [np.nan]))
++    at = own - near.start
++    two = np.vstack([reading[at], reading[at + 1]])
++    have = ~np.isnan(two)
++    read = have.any(axis=0)
++    if not read.any():
++        return float(point)
++    return float((np.where(have, two, 0.0).sum(axis=0)[read]/have.sum(axis=0)[read]).mean())
++
++
+ def band_stretch(sweep, band, Fs):
+     """
+     The part of a sweep in which the tone is in one band, with room to spare, from where the
+@@ -965,7 +1020,9 @@ def measure_windows(sweep, Fs, step, first=0, last=None, lowest=0):
+     Out: one row per window, in time order, as columns of equal length:
+          {"start": the window's first sample,
+           "line": its strongest line (times step is its frequency in Hz),
+-          "response", "crosstalk", "h2", "h3": the four levels, as amplitudes, not dB}
++          "response", "crosstalk", "h2", "h3": the four levels, as amplitudes, not dB,
++          "tone": the spectrum's own value on the strongest line, a complex number: its angle is
++                  the tone's phase there, counted from the window's first sample}
+          A level is nan where there is none: crosstalk for a mono sweep, and a harmonic
+          that lies beyond the spectrum's top.
+     """
+@@ -977,16 +1034,18 @@ def measure_windows(sweep, Fs, step, first=0, last=None, lowest=0):
+ 
+     starts = np.arange((first//hop)*hop, last - F, hop, dtype=np.int64)
+     line = np.zeros(len(starts), dtype=np.int64)
++    tone = np.zeros(len(starts), dtype=complex)
+     levels = {name: np.full(len(starts), np.nan) for name in CURVE_NAMES}
+     if len(starts) == 0:
+-        return {"start": starts, "line": line, **levels}
++        return {"start": starts, "line": line, **levels, "tone": tone}
+ 
+     at_once = max(1, SAMPLES_AT_ONCE//F)
+     for a in range(0, len(starts), at_once):
+         b = min(len(starts), a + at_once)
+         row = np.arange(b - a)
+ 
+-        y0 = abs(np.fft.rfft(_windows_as_rows(signal, starts[a], b - a, F, hop) * win, axis=1))
++        spectra = np.fft.rfft(_windows_as_rows(signal, starts[a], b - a, F, hop) * win, axis=1)
++        y0 = abs(spectra)
+         f0 = np.argmax(y0, axis=1) #use largest bin
+         below = f0 < lowest
+         if below.any():
+@@ -994,6 +1053,8 @@ def measure_windows(sweep, Fs, step, first=0, last=None, lowest=0):
+             f0[below] = np.argmax(y0[below, lowest:], axis=1) + lowest
+         line[a:b] = f0
+         levels["response"][a:b] = y0[row, f0]
++        tone[a:b] = spectra[row, f0]
++        del spectra
+ 
+         # f0 >= 1: at line 0 there is nothing below to search.
+         for name, times in (("h2", 2), ("h3", 3)):
+@@ -1005,7 +1066,7 @@ def measure_windows(sweep, Fs, step, first=0, last=None, lowest=0):
+             y1 = abs(np.fft.rfft(_windows_as_rows(crosstalk, starts[a], b - a, F, hop) * win, axis=1))
+             levels["crosstalk"][a:b] = y1[row, f0]
+ 
+-    return {"start": starts, "line": line, **levels}
++    return {"start": starts, "line": line, **levels, "tone": tone}
+ 
+ 
+ def _medians_before_and_after(values, count):
+@@ -1202,19 +1263,29 @@ def gaps(frequencies):
+     its last, a frequency that no window landed on has no point. A gap is one such frequency,
+     or several in a row.
+ 
++    A sweep's first and last point are at the frequency they were measured at, which is within
++    a step of theirs of BANDS. So two points are a gap apart when they are more than one and a
++    half steps apart: the step below the second point for the first two, the step above the
++    first point for every other two.
++
+     In:  one curve's frequencies, in order, as the analysis gives them.
+     Out: a list with one item per gap: [the last frequency measured before it, the first one
+          measured after it]. Empty for a curve with no gaps.
+     """
+     # The usual case, told from the two ends alone: as many points as there are frequencies
+     # of BANDS from the first to the last, so none is missing.
+-    if len(frequencies) < 2 or _place(frequencies[-1]) - _place(frequencies[0]) == len(frequencies) - 1:
++    # That holds only for ends that are frequencies of BANDS: a place that is a whole number.
++    if len(frequencies) < 2:
++        return []
++    first_place = _place(frequencies[0])
++    if first_place == int(first_place) and _place(frequencies[-1]) - first_place == len(frequencies) - 1:
+         return []
+ 
+-    # Otherwise: a gap follows every point whose next point is more than its band's step away.
++    # Otherwise: a gap follows every point whose next point is more than one and a half steps away.
+     f = np.asarray(frequencies, dtype=float)
+     steps = BAND_STEPS[np.maximum(np.searchsorted(BAND_FIRSTS, f[:-1], side="right") - 1, 0)]
+-    return [[float(f[i]), float(f[i + 1])] for i in np.nonzero(np.diff(f) > steps)[0]]
++    steps[0] = BAND_STEPS[max(np.searchsorted(BAND_FIRSTS, f[1], side="left") - 1, 0)]
++    return [[float(f[i]), float(f[i + 1])] for i in np.nonzero(np.diff(f) > 1.5*steps)[0]]
+ 
+ 
+ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
+@@ -1232,6 +1303,7 @@ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
+ 
+     curves = {name: ([], []) for name in CURVE_NAMES}
+     from_below = {"h2": {}, "h3": {}}       # harmonic levels for this band's first points, read in the band below
++    with_points = []                        # the bands that gave the response its points, each with its windows
+     speed = track_speed(sweep)
+     for number, band in enumerate(BANDS):
+         # This band also reads the harmonics for the first points of the band above, so it
+@@ -1256,6 +1328,21 @@ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
+             curves[name][0].extend(f)
+             curves[name][1].extend(a)
+         from_below = harmonics_for_band_above(rows, band, for_above, speed)
++        if len(averaged["response"][0]) > 0:
++            with_points.append((band, rows))
++
++    # The sweep's first and last point are put at the frequency they were measured at, and so is any
++    # other curve's point there. A point is left where it is when that frequency is a step or more from
++    # it, or not between its neighbors: then the windows did not give a frequency to go by.
++    if len(curves["response"][0]) > 1:
++        for end, (band, rows) in ((0, with_points[0]), (-1, with_points[-1])):
++            frequencies = curves["response"][0]
++            point, inner = frequencies[end], frequencies[1 if end == 0 else -2]
++            measured = round(measured_frequency(point, rows, band, Fs), END_FREQUENCY_DECIMALS)
++            if abs(measured - point) < band["step"] and (measured < inner if end == 0 else measured > inner):
++                for f, a in curves.values():
++                    if len(f) > 0 and f[end] == point:
++                        f[end] = measured
+ 
+     record = record_of(file_settings["test_record"])
+     if record and record.get("curve_correction"):
+@@ -1581,8 +1668,9 @@ def csv_text(finished):
+ 
+     In:  one finished measurement.
+     Out: text with the columns Frequency, Amplitude, Crosstalk, 2nd Harmonic, 3rd Harmonic.
+-         Frequency is a whole number; levels have two decimals. A level that rounds to
+-         zero is written 0.00, never -0.00.
++         A frequency is written as a whole number, or with two decimals when it is not one (a
++         sweep's first and last point); levels have two decimals. A level that rounds to zero
++         is written 0.00, never -0.00.
+     """
+     import csv
+     from io import StringIO
+@@ -1590,7 +1678,7 @@ def csv_text(finished):
+     curves = [finished[name] for name in CURVE_NAMES]
+     freqs = np.unique(np.concatenate([np.asarray(curve["f"], dtype=float) for curve in curves]))
+ 
+-    columns = [np.char.mod('%d', freqs.astype(np.int64))]
++    columns = [np.where(freqs == np.round(freqs), np.char.mod('%d', freqs.astype(np.int64)), np.char.mod('%.2f', freqs))]
+     for curve in curves:
+         column = np.full(len(freqs), '', dtype=object)
+         if len(curve["f"]) > 0:

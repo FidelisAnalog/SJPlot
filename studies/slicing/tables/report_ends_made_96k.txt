@@ -1,0 +1,19 @@
+| rate | made like | starts | runs | today | slope (built) | real frequency | plotted at | left out: the next point | which is |
+| 96k | str100 | 40.0 | 5 | +0.25 to +0.33 | -0.06 to +0.01 | -0.04 to +0.02 | 41.37 to 41.61 | -0.08 to +0.02 | [45.0] |
+| 96k | str100 | 40.5 | 5 | +0.31 to +0.37 | -0.05 to +0.04 | -0.03 to +0.03 | 41.51 to 41.76 | -0.07 to +0.01 | [45.0] |
+| 96k | str100 | 41.0 | 5 | +0.33 to +0.48 | -0.05 to +0.12 | -0.05 to +0.09 | 41.80 to 41.99 | -0.05 to +0.02 | [45.0] |
+| 96k | str100 | 42.0 | 5 | +0.57 to +0.65 | -0.07 to +0.17 | -0.06 to +0.09 | 42.59 to 42.97 | -0.02 to +0.05 | [45.0] |
+| 96k | trs1007 | 20.0 | 4 | -0.32 to -0.25 | +0.06 to +0.16 | +0.10 to +0.20 | 21.66 to 21.80 | +0.04 to +0.09 | [25.0] |
+| 96k | trs1007 | 20.4 | 5 | -0.40 to -0.30 | +0.03 to +0.16 | +0.06 to +0.21 | 21.77 to 22.04 | -0.02 to +0.09 | [25.0] |
+| 96k | trs1007 | 21.0 | 5 | -0.51 to -0.37 | +0.00 to +0.12 | +0.11 to +0.19 | 22.17 to 22.54 | +0.02 to +0.06 | [25.0] |
+| 96k | trs1007 | 22.0 | 5 | -0.64 to -0.52 | +0.00 to +0.07 | +0.14 to +0.20 | 22.91 to 23.33 | -0.04 to +0.07 | [25.0] |
+
+last point, falling treble:
+| 96k | ends 19980 | 4 | today +0.05 to +0.06 at [20000.0] | slope -0.01 to +0.00 | real -0.02 to -0.00 at 19955.6 to 19957.7 | left out -0.00 to +0.00 at [19900.0] |
+| 96k | ends 20000 | 4 | today +0.04 to +0.05 at [20000.0] | slope -0.01 to +0.00 | real -0.00 to -0.00 at 19965.6 to 19969.9 | left out -0.00 to +0.00 at [19900.0] |
+| 96k | ends 20030 | 5 | today +0.02 to +0.03 at [20000.0] | slope -0.01 to -0.00 | real -0.01 to -0.00 at 19981.2 to 19983.0 | left out -0.01 to +0.00 at [19900.0] |
+| 96k | ends 20000 | 5 | today +0.04 to +0.04 at [20000.0] | slope -0.00 to +0.00 | real -0.00 to +0.00 at 19968.0 to 19972.4 | left out -0.00 to +0.00 at [19900.0] |
+
+the frequency plotted against the true middle of the tone over the point's slices, first point, with noise (Hz): mean, worst
+  str100 96k n=20: track -0.001, 0.101; two lines beside -0.022, 0.116; one slice's phase -0.021, 0.084; phase slice to slice +0.018, 0.056
+  trs1007 96k n=19: track -0.009, 0.099; two lines beside -0.278, 0.465; one slice's phase -0.194, 0.352; phase slice to slice +0.009, 0.045

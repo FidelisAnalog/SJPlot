@@ -1,0 +1,75 @@
+
+response: points further apart than 0.05 dB between the two cuts
+  region      points  over  of them a sweep first 2   largest difference
+  20-45           82    25                       20   -0.648 dB at 20 Hz QR2010 L
+  50-90          100     3                        0   -0.085 dB at 90 Hz QR2010 R
+  100-280        200     1                        0   -0.056 dB at 100 Hz QR2010 L
+  300-980        750     0                        0   -0.024 dB at 500 Hz STR100 R
+  1k-1.9k        260     0                        0   -0.011 dB at 1000 Hz TRS1005 R
+  2k-9.9k       2080     0                        0   -0.028 dB at 7000 Hz QR2010 R
+  10k-20k       2615     2                        0   +0.056 dB at 16100 Hz QR2010 L
+  20.1k-50k     2122   132                        0   -1.453 dB at 46700 Hz TRS1005 R
+  up to 20 kHz: 31 of 6087
+
+crosstalk: points further apart than 1.0 dB between the two cuts
+  region      points  over  of them a sweep first 2   largest difference
+  20-45           82     5                        4   -1.614 dB at 20 Hz XG7005 R
+  50-90          100     0                        0   +0.939 dB at 50 Hz SFC-TR100Issue1 L
+  100-280        200     1                        0   -1.275 dB at 100 Hz QR2010 L
+  300-980        750     0                        0   +0.834 dB at 300 Hz SFC-TR100Issue1 R
+  1k-1.9k        260     0                        0   -0.132 dB at 1000 Hz TRS1005 L
+  2k-9.9k       2080     0                        0   +0.165 dB at 2500 Hz QR2009 L
+  10k-20k       2615     0                        0   +0.191 dB at 10600 Hz XG7001 L
+  20.1k-50k     2122     4                        0   -1.440 dB at 46700 Hz TRS1005 R
+  up to 20 kHz: 6 of 6087
+
+h2: points further apart than 1.0 dB between the two cuts
+  region      points  over  of them a sweep first 2   largest difference
+  20-45           52    11                        8   -4.947 dB at 40 Hz STR170 L
+  50-90          100     6                        0   -5.653 dB at 50 Hz STR100 L
+  100-280        200     6                        0   +2.358 dB at 100 Hz QR2010 L
+  300-980        750     4                        0   +2.429 dB at 600 Hz QR2010 R
+  1k-1.9k        260     1                        0   +1.408 dB at 1400 Hz SFC-TR100Issue1 R
+  2k-9.9k       2080     0                        0   +0.368 dB at 5300 Hz SFC-TR100Issue2 L
+  10k-20k       2615     1                        0   -1.067 dB at 20000 Hz SFC-TR100Issue2 R
+  20.1k-50k      304     3                        0   +1.558 dB at 23800 Hz TRS1005 L
+  up to 20 kHz: 29 of 6057
+
+h3: points further apart than 1.0 dB between the two cuts
+  region      points  over  of them a sweep first 2   largest difference
+  20-45           52    10                        8   -5.070 dB at 40 Hz STR100 L
+  50-90          100     4                        0   -4.299 dB at 50 Hz STR100 L
+  100-280        200     2                        0   +2.120 dB at 280 Hz QR2010 L
+  300-980        750     8                        0   -2.840 dB at 620 Hz QR2010 R
+  1k-1.9k        260     2                        0   +3.805 dB at 1700 Hz STR170 R
+  2k-9.9k       2080     3                        0   +2.302 dB at 3300 Hz TRS1005 L
+  10k-20k       1560     0                        0   -0.625 dB at 15900 Hz TRS1005 R
+  up to 20 kHz: 29 of 5002
+
+response, each sweep, up to 20 kHz: the points over the line
+  QR2009           L   3 of 247: 20:-0.27 25:-0.18 45:+0.07
+  QR2009           R   2 of 247: 20:-0.08 45:-0.08
+  QR2010           L   8 of 247: 20:-0.65 25:-0.11 40:+0.15 45:-0.11 90:+0.06 100:-0.06 16100:+0.06 16200:+0.05
+  QR2010           R   3 of 247: 20:-0.42 25:-0.19 90:-0.08
+  SFC-TR100Issue1  L   2 of 243: 40:+0.06 50:+0.06
+  SFC-TR100Issue1  R   0 of 243: 
+  SFC-TR100Issue2  L   2 of 244: 35:-0.25 40:+0.11
+  SFC-TR100Issue2  R   2 of 244: 35:+0.09 40:-0.09
+  STR100           L   0 of 243: 
+  STR100           R   0 of 243: 
+  STR120           L   0 of 216: 
+  STR120           R   0 of 216: 
+  STR130           L   0 of 243: 
+  STR130           R   0 of 242: 
+  STR170           L   2 of 243: 40:-0.16 45:+0.12
+  STR170           R   1 of 243: 40:+0.07
+  TRS1005          L   0 of 191: 
+  TRS1005          R   0 of 191: 
+  TRS1007          L   1 of 247: 20:-0.17
+  TRS1007          R   0 of 247: 
+  XG7001           L   2 of 247: 20:+0.21 25:-0.05
+  XG7001           R   1 of 247: 20:+0.09
+  XG7002           L   0 of 191: 
+  XG7002           R   0 of 191: 
+  XG7005           L   0 of 242: 
+  XG7005           R   2 of 242: 20:+0.10 30:+0.09

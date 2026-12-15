@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SJPlot slicing timing</title>
+<pre id="out">loading Pyodide...</pre>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.28.1/full/pyodide.js"></script>
+<script>
+const out = document.getElementById("out");
+const say = (t) => { out.textContent += "\n" + t; };
+(async () => {
+  const pyodide = await loadPyodide({ indexURL: "https://cdn.jsdelivr.net/pyodide/v0.28.1/full/" });
+  await pyodide.loadPackage(["numpy", "scipy"]);
+  for (const name of ["SJPlot_today", "SJPlot_proto", "SJPlot_slope"]) {
+    const source = await (await fetch("../work/" + name + ".py?" + Date.now())).text();
+    pyodide.FS.writeFile(name + ".py", source);
+  }
+  say("engines loaded");
+  window.report = (t) => say(t);
+  const rounds = new URLSearchParams(location.search).get("rounds") || "7";
+  await pyodide.runPythonAsync(`
+import time, json, numpy as np, js
+import SJPlot_today as today, SJPlot_proto as proto, SJPlot_slope as branch
+ROUNDS = ${rounds}
+FS = 96000
+def sweep(speed, first, last):
+    T = np.log2(last/first)/speed
+    t = np.arange(int(T*FS))/FS
+    phase = 2*np.pi*first*(2.0**(speed*t) - 1)/(speed*np.log(2))
+    rng = np.random.default_rng(1)
+    audio = 1e-4*rng.standard_normal((len(t) + 4*FS, 2))
+    audio[2*FS:2*FS + len(t), 0] += np.sin(phase) + 0.03*np.sin(2*phase) + 0.005*np.sin(3*phase)
+    audio[2*FS:2*FS + len(t), 1] += 0.03*np.sin(phase + 1)
+    return audio
+SETS = [("today", None),
+        ("branch", "branch"),
+        ("with F", {"search_low": True, "speed_correct": True, "at_frequency": True, "slow_m": 1.5})]
+for label, speed, first, last in (("65 s, 40 Hz to 20 kHz at 0.14 (as STR 100)", 0.14, 40, 20000), ("50 s, 20 Hz to 20 kHz at 0.2 (as TRS-1007)", 0.2, 20, 20000), ("17 s, 20 Hz to 45 kHz at 0.67 (as QR 2010)", 0.67, 20, 45000)):
+    audio = sweep(speed, first, last)
+    t0 = time.perf_counter(); s = today.extract_sweeps(audio, FS, FS)[0]; find = time.perf_counter() - t0
+    del audio
+    times = {name: [] for name, _ in SETS}
+    for r in range(ROUNDS + 1):
+        for name, opts in SETS:
+            engine = today if opts is None else (branch if opts == "branch" else proto)
+            if isinstance(opts, dict): proto.OPTS = opts
+            t0 = time.perf_counter(); m = engine.analyze_sweep(s, FS, {"id": "t", "name": "t"}, FS); dt = time.perf_counter() - t0
+            if r > 0: times[name].append(dt)
+    base = np.median(times["today"])
+    js.report(f"{label}: finding the sweep {find*1000:.0f} ms (not part of the comparison)")
+    for name, _ in SETS:
+        x = np.array(times[name])*1000
+        js.report(f"    {name:8s} analysis: median {np.median(x):6.1f} ms, fastest {x.min():6.1f} ms, slowest {x.max():6.1f} ms   ({100*(np.median(x)/1000/base - 1):+.1f}% against today)")
+js.report("done")
+`);
+})().catch((e) => say("ERROR " + e));
+</script>

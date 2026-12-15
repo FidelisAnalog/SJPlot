@@ -1,0 +1,75 @@
+diff --git a/SJPlot.py b/SJPlot.py
+index 5f7def3..aed8b95 100644
+--- a/SJPlot.py
++++ b/SJPlot.py
+@@ -818,7 +818,8 @@ BANDS = (
+ 
+ # For one band, in order:
+ #   band_stretch          the part of the sweep in which the tone is in the band; only that is walked
+-#   measure_windows       every window of that part, measured; nothing left out, nothing averaged
++#   measure_windows       every window of that part, measured; nothing left out, nothing averaged.
++#                         The strongest line is looked for above the rumble (SEARCH_BELOW_LINES)
+ #   drop_outlier_windows  the windows that are not the sweep are taken out
+ #   average_by_frequency  the windows that landed on each frequency are averaged
+ # The harmonics at a band's first points are read from the band below (HARMONIC_CLEAR_LINE).
+@@ -849,6 +850,13 @@ LEVEL_TIMES = 4                 # and further than this many times their own sca
+ # used only when its tone is on this line or higher.
+ HARMONIC_CLEAR_LINE = 7
+ 
++# A window's strongest line is looked for from this many lines below its band's first line, and not
++# from line 0. Rumble sits on a short window's lowest lines and smears four lines up. Where the tone is
++# weak (the top of a sweep to 50 kHz) rumble can be the louder of the two, and the window would be
++# filed at the rumble and lost to the curve. Four lines below the band's first line, the tone on its
++# way into the band is still found on its own line, so nothing else is filed in the band for it.
++SEARCH_BELOW_LINES = 4
++
+ def ft_window(n):
+     a0, a1, a2, a3, a4 = 0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368
+     x = np.arange(n)
+@@ -884,7 +892,7 @@ def _windows_as_rows(samples, first, count, F, hop):
+     return as_strided(samples[first:], shape=(count, F), strides=(hop*stride, stride), writeable=False)
+ 
+ 
+-def measure_windows(sweep, Fs, step, first=0, last=None):
++def measure_windows(sweep, Fs, step, first=0, last=None, lowest=0):
+     """
+     Walk a sweep, or the part of it from sample `first` to sample `last`, in overlapping
+     windows and measure each one.
+@@ -894,13 +902,15 @@ def measure_windows(sweep, Fs, step, first=0, last=None):
+     come out whatever part is asked for. For each window: its strongest line, that line's
+     level, the other channel's level at the same line, and the levels of the 2nd and 3rd
+     harmonics (the strongest of four lines at twice, and at three times, the strongest line:
+-    from two lines below that place to one above).
++    from two lines below that place to one above). The strongest line is looked for from
++    line `lowest` up.
+     Nothing is left out and nothing is averaged here.
+ 
+     The windows are transformed many at a time. Each window's numbers are the same as when
+     it is transformed alone.
+ 
+     In:  sweep - see the top of this file. Fs - its rate. step - the band's step, Hz.
++         first, last - the part to walk, in samples. lowest - see above.
+     Out: one row per window, in time order, as columns of equal length:
+          {"start": the window's first sample,
+           "line": its strongest line (times step is its frequency in Hz),
+@@ -927,6 +937,10 @@ def measure_windows(sweep, Fs, step, first=0, last=None):
+ 
+         y0 = abs(np.fft.rfft(_windows_as_rows(signal, starts[a], b - a, F, hop) * win, axis=1))
+         f0 = np.argmax(y0, axis=1) #use largest bin
++        below = f0 < lowest
++        if below.any():
++            # Something below `lowest` is the loudest in these windows: look again from `lowest` up.
++            f0[below] = np.argmax(y0[below, lowest:], axis=1) + lowest
+         line[a:b] = f0
+         levels["response"][a:b] = y0[row, f0]
+ 
+@@ -1166,7 +1180,8 @@ def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
+         if stretch is None:
+             from_below = {"h2": {}, "h3": {}}
+             continue
+-        rows = measure_windows(sweep, Fs, band["step"], *stretch)
++        lowest = max(0, band["first"]//band["step"] - SEARCH_BELOW_LINES)
++        rows = measure_windows(sweep, Fs, band["step"], *stretch, lowest=lowest)
+         rows = drop_outlier_windows(rows, band, sweep)
+         averaged = average_by_frequency(rows, band)
+         for name, (f, a) in averaged.items():

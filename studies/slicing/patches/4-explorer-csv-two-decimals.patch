@@ -1,0 +1,22 @@
+diff --git a/spa/src/plot/comparison.js b/spa/src/plot/comparison.js
+index 3cf7983..dea3ad0 100644
+--- a/spa/src/plot/comparison.js
++++ b/spa/src/plot/comparison.js
+@@ -105,6 +105,8 @@ export function shownCurves(entry) {
+ 
+ /**
+  * One CSV: a frequency column, then one column per curve shown, headed by its legend label.
++ * A frequency is written as a whole number, or with two decimals when it is not one: a sweep's
++ * first and last point are at the frequency they were measured at, and each has its own row.
+  * mark: the smoothing's fraction when it is to be noted (see smoothingMark). It is added to
+  * each curve column's heading, "30k L (1/6)". Nothing else in the file changes.
+  */
+@@ -120,7 +122,7 @@ export function comparisonCsv(shown, mark = '') {
+   const cell = (text) => (/[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
+   const lines = [['Frequency', ...columns.map((column) => column.head)].map(cell).join(',')];
+   for (const f of freqs) {
+-    lines.push([String(Math.round(f)), ...columns.map((column) => (column.values.has(f) ? column.values.get(f).toFixed(2) : ''))].join(','));
++    lines.push([Number.isInteger(f) ? String(f) : f.toFixed(2), ...columns.map((column) => (column.values.has(f) ? column.values.get(f).toFixed(2) : ''))].join(','));
+   }
+   return `${lines.join('\r\n')}\r\n`;
+ }
