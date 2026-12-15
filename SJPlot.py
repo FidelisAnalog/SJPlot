@@ -259,15 +259,19 @@ def riaa_settings(file_settings):
 # The RIAA bass and treble filters and the Ortofon filter each read 0 dB at 1 kHz. The
 # XG-7001 filter reads +0.263 dB at 1 kHz and 0 dB at the top, at every rate.
 #
-# 96 kHz: the RIAA pair is Scott Wurcer's published design, matched to the analog curve from
-# 20 Hz to 20 kHz; its treble filter leaves the curve above that (0.05 dB at 35.5 kHz, 1 dB
-# at 48 kHz). 176.4 and 192 kHz: by the same method, with the treble filter matched from
-# 20 Hz to 50 kHz, so it holds across a record that sweeps to 50 kHz. The XG-7001 filter at
-# those two rates is the 96 kHz one's own pole and zero carried to the rate.
+# 96 kHz: the RIAA bass filter is Scott Wurcer's published design, matched to the analog curve
+# from 20 Hz to 20 kHz. The treble filter is by the same method but longer than the others
+# (five numbers in each list, not three), matched from 20 Hz to 47.6 kHz, where a sweep in a
+# 96 kHz file ends; it is within 0.003 dB of the curve over that range. A three-number treble
+# filter cannot hold that far at 96 kHz. 176.4 and 192 kHz: by the same method, with the treble
+# filter matched from 20 Hz to 50 kHz, so it holds across a record that sweeps to 50 kHz. The
+# XG-7001 filter at those two rates is the 96 kHz one's own pole and zero carried to the rate.
 FILTER_COEFFICIENTS = {
     96000: {
-        "riaa_treble": ([0.1254979638905360, 0.0458786797031512, 0.0018820452752401],
-                        [1, -0.66168391, -0.18158841]),
+        "riaa_treble": ([0.1240729521187305, 0.2627542105600484, 0.1814064007739998,
+                         0.04361691509391463, 0.002194784870810572],
+                        [1, 1.068692160368992, -0.5395564770449256,
+                         -0.8042083326076942, -0.1694053368876787]),
         "riaa_bass":   ([0.90861261463964900, -0.52293147388301200, -0.34491369168550900],
                         [1, -0.60450091, -0.39094593]),
         "xg7001":      ([1.0080900, -0.9917285, 0],

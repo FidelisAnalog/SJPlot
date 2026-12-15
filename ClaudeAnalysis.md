@@ -100,12 +100,13 @@ is the reason for these rules.
 
 The RIAA curve has three time constants: 3180 µs (50.05 Hz) and 318 µs (500.5 Hz), which
 together are the bass part, and 75 µs (2122 Hz), the treble part. Each part is one
-second-order filter, applied with `scipy.signal.lfilter` along the samples. Each reads 0 dB
-at 1 kHz.
+filter, applied with `scipy.signal.lfilter` along the samples. Each is second-order (three
+numbers in each list), except the 96 kHz treble filter, which is fourth-order (five). Each
+reads 0 dB at 1 kHz.
 
 | Rate | Filter | b | a |
 |---|---|---|---|
-| 96 kHz | Treble (`riaa_treble`) | 0.1254979638905360, 0.0458786797031512, 0.0018820452752401 | 1, -0.66168391, -0.18158841 |
+| 96 kHz | Treble (`riaa_treble`) | 0.1240729521187305, 0.2627542105600484, 0.1814064007739998, 0.04361691509391463, 0.002194784870810572 | 1, 1.068692160368992, -0.5395564770449256, -0.8042083326076942, -0.1694053368876787 |
 | 96 kHz | Bass (`riaa_bass`) | 0.90861261463964900, -0.52293147388301200, -0.34491369168550900 | 1, -0.60450091, -0.39094593 |
 | 176.4 kHz | Treble | 0.07032932075245871, 0.027466518942170618, 0.0012309462006170808 | 1, -0.69674359564522, -0.2136771476311 |
 | 176.4 kHz | Bass | 0.9025701334986438, -0.7616444569768529, -0.12277004786350422 | 1, -0.85975184994654, -0.13822043129457 |
@@ -114,22 +115,25 @@ at 1 kHz.
 
 A digital filter cannot copy the analog curve exactly, so its numbers are searched for: the
 ones that keep its level closest to the curve over a chosen range of frequencies (Scott
-Wurcer's method, Linear Audio Volume 10). The 96 kHz pair is Wurcer's published design,
-matched from 20 Hz to 20 kHz. The 176.4 and 192 kHz pairs are by the same method, with the
+Wurcer's method, Linear Audio Volume 10). The 96 kHz bass filter is Wurcer's published
+design, matched from 20 Hz to 20 kHz. The 96 kHz treble filter is by the same method, matched
+from 20 Hz to 47.6 kHz, where a sweep in a 96 kHz file ends; a second-order filter cannot
+hold that far at 96 kHz (matched over that range it is 0.09 dB off, below 20 kHz too), so
+this one is fourth-order. The 176.4 and 192 kHz pairs are by the same method, with the
 treble filter matched from 20 Hz to 50 kHz. How far each treble filter is from the analog
 75 µs curve, in level, with 1 kHz lined up (the worst point in each stretch):
 
 | Stretch | 96 kHz | 176.4 kHz | 192 kHz |
 |---|---|---|---|
-| 20 Hz to 20 kHz | 0.0002 dB | 0.0001 dB | 0.00004 dB |
-| 20 to 30 kHz | 0.006 dB at 30 kHz | 0.0001 dB | 0.00003 dB |
-| 30 to 40 kHz | 0.19 dB at 40 kHz | 0.0001 dB | 0.0001 dB |
-| 40 to 48 kHz | 1.04 dB at 48 kHz | 0.0001 dB | 0.0001 dB |
+| 20 Hz to 20 kHz | 0.003 dB | 0.0001 dB | 0.00004 dB |
+| 20 to 30 kHz | 0.003 dB | 0.0001 dB | 0.00003 dB |
+| 30 to 40 kHz | 0.003 dB | 0.0001 dB | 0.0001 dB |
+| 40 to 47.6 kHz | 0.003 dB | 0.0001 dB | 0.0001 dB |
+| 47.6 to 48 kHz | 0.04 dB at 48 kHz | 0.0001 dB | 0.0001 dB |
 | 48 to 50 kHz | | 0.0001 dB | 0.0001 dB |
 
-The 96 kHz treble filter cuts too little up there: it is more than 0.05 dB off from
-35.5 kHz. A 96 kHz recording made with RIAA of a record that sweeps to 50 kHz therefore
-reads low above that, by 0.19 dB at 40 kHz. The bass filters are within 0.0002 dB of the
+The 96 kHz treble filter is more than 0.01 dB off only above 47.7 kHz, past where a sweep
+in a 96 kHz file is plotted. The bass filters are within 0.0002 dB of the
 analog curve at every rate. A filter's inverse is off by the same amounts the other way.
 
 | `riaa_mode` | Applied |
@@ -545,9 +549,6 @@ step is most of the time.
   Only finished curves mean something, as dB against the normalize point.
 - **The filters are for 96, 176.4 and 192 kHz.** A file at any other rate above 96 kHz can
   be analyzed only with no RIAA filter and no record filter.
-- **The 96 kHz treble filter leaves the RIAA curve above 31 kHz**: 0.05 dB at 35.5 kHz,
-  0.19 dB at 40 kHz. It matters only to a 96 kHz recording made with RIAA of a record that
-  sweeps to 50 kHz.
 - **A window in which something else is louder than the sweep is lost.** It is filed at that
   other thing's frequency and dropped. Nothing tries to recover it.
 - **The harmonic curves start at 35 Hz** and stop below the response's end (section 4.6 and
