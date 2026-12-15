@@ -126,7 +126,10 @@ function rangesToDraw(unzoomed, zoom) {
  * curves, not a download. It goes back only when they reset it, by double-clicking the plot or
  * with the "Reset zoom" button on the plot.
  *
- * @param {{ shown: object[], normalize: number, normalizeMode: string, active: boolean,
+ * With nothing to draw the plot stays as it was, without its curves: the same size, axes and
+ * ranges, and emptyNote in the middle.
+ *
+ * @param {{ shown: object[], emptyNote: string, normalize: number, normalizeMode: string, active: boolean,
  *           zoomRef: { current: (() => object|null)|null } }} props
  *        zoomRef.current is set to a function giving the region on screen, for the image download:
  *        { x: [low Hz, high Hz], y: [low dB, high dB], y2: [low dB, high dB] }. The dB ranges are
@@ -134,10 +137,12 @@ function rangesToDraw(unzoomed, zoom) {
  *        x is given only when the frequency range is zoomed; otherwise the image keeps its own
  *        margin either side of the curves.
  */
-export default function ComparisonPlot({ shown, normalize, normalizeMode, active, zoomRef }) {
+export default function ComparisonPlot({ shown, emptyNote, normalize, normalizeMode, active, zoomRef }) {
   const divRef = useRef(null);
   const zoom = useRef({});          // the ranges the user has zoomed to; empty when not zoomed
   const unzoomed = useRef(null);    // the unzoomed ranges for what is drawn now
+  const held = useRef(null);        // what an empty plot keeps from the last one with curves: { full, secondAxis, yTitle, margin }
+  const empty = useRef(false);      // true while there is nothing to draw
   const moving = useRef(false);     // true while this code, not the user, is moving the ranges
   const listening = useRef(false);
   const height = useRef(HEIGHT);    // the whole plot's height now; more than HEIGHT when the legend runs to several rows
@@ -150,7 +155,8 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
   const fitHeight = useCallback(() => {
     const div = divRef.current;
     const full = div?._fullLayout;
-    if (!full?._size) return;
+    // An empty plot has no legend. It keeps the height it had.
+    if (!full?._size || empty.current) return;
     const needed = Math.max(HEIGHT, Math.round(full.height + PLOT_AREA_HEIGHT - full._size.h));
     if (Math.abs(needed - full.height) < 2) return;
     height.current = needed;
@@ -196,7 +202,16 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
     const kinds = shown.flatMap((entry) => shownCurves(entry).map((curve) => curve.name));
     const anyResponse = kinds.includes('response');
     const anyHarmonic = kinds.includes('h2') || kinds.includes('h3');
-    const secondAxis = anyResponse && anyHarmonic;
+    // Going from curves to none: the empty plot takes the room the curves' legend had, so nothing moves.
+    const nothing = kinds.length === 0;
+    if (nothing && !empty.current && held.current && div._fullLayout?._size) {
+      const { t, r, b, l } = div._fullLayout._size;
+      held.current.margin = { t, r, b, l };
+    }
+    empty.current = nothing;
+    const kept = nothing ? held.current : null;
+    const secondAxis = kept ? kept.secondAxis : anyResponse && anyHarmonic;
+    const yTitle = kept ? kept.yTitle : (anyResponse || !anyHarmonic ? 'Amplitude (dB)' : 'Distortion (dB)');
 
     // traces: the curves themselves. underneath: the lines across their gaps, drawn first so
     // they lie under every curve. bands: one for each gap.
@@ -245,12 +260,12 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
     // The unzoomed ranges. With two axes, 0 dB is lined up on both, and the amplitude axis
     // starts from +/-5 dB, as in the image, unless a response goes outside that or crosstalk is drawn.
     const xs = traces.flatMap((trace) => [trace.x[0], trace.x[trace.x.length - 1]]);
-    const full = {
+    const full = kept?.full ?? {
       x: xs.length ? [Math.log10(Math.min(...xs)), Math.log10(Math.max(...xs))] : [Math.log10(20), Math.log10(20000)],
       y: extent(traces) ?? [-5, 5],
       y2: null,
     };
-    if (secondAxis) {
+    if (secondAxis && !kept) {
       const distortion = extent(traces.filter((trace) => trace.yaxis === 'y2'));
       let main = extent(traces.filter((trace) => trace.yaxis === 'y'));
       const within = main[0] >= -5 && main[1] <= 5;
@@ -258,6 +273,7 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       [full.y, full.y2] = alignedAtZero(main, distortion);
     }
     unzoomed.current = full;
+    if (!nothing) held.current = { full, secondAxis, yTitle };
     // The distortion axis appearing while the amplitude axis is zoomed: its range is worked out
     // once, to keep 0 dB lined up, and then held like the rest of the zoom.
     if (full.y2 && zoom.current.y && !zoom.current.y2) {
@@ -280,7 +296,7 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       paper_bgcolor: theme.palette.background.paper,
       plot_bgcolor: '#1a1a1a',
       font: { color: theme.palette.text.secondary, size: 12 },
-      margin: { t: 16, r: secondAxis ? 64 : 24, b: 96, l: 64 },
+      margin: kept?.margin ?? { t: 16, r: secondAxis ? 64 : 24, b: 96, l: 64 },
       height: height.current,
       showlegend: true,
       legend: { orientation: 'h', x: 0, xanchor: 'left', y: -0.16, yanchor: 'top', bgcolor: 'rgba(0,0,0,0)' },
@@ -291,7 +307,7 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
         range: drawn.x, autorange: false,
       },
       yaxis: {
-        ...axis, title: { text: anyResponse || !anyHarmonic ? 'Amplitude (dB)' : 'Distortion (dB)' },
+        ...axis, title: { text: yTitle },
         range: drawn.y, autorange: false,
       },
       ...(secondAxis ? {
@@ -300,6 +316,9 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
           range: drawn.y2, autorange: false,
         },
       } : {}),
+      annotations: nothing && emptyNote ? [{
+        text: emptyNote, showarrow: false, xref: 'paper', yref: 'paper', x: 0.5, y: 0.5, font: { size: 16 },
+      }] : [],
       shapes: [
         // A band over each gap, under the grid: the gap's own width, and a line down its middle
         // that keeps it GAP_BAND_MIN_PX wide however far out the plot is zoomed.
@@ -322,6 +341,13 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
         type: 'scatter', mode: 'markers', x: [normalize], y: [0], showlegend: false, hoverinfo: 'skip',
         marker: { symbol: 'x-thin', size: 9, line: { color: MARKER, width: 1.5 } },
       });
+    }
+
+    // Plotly draws an axis only when some trace uses it.
+    if (nothing) {
+      for (const yaxis of secondAxis ? ['y', 'y2'] : ['y']) {
+        traces.push({ type: 'scatter', x: [null], y: [null], yaxis, showlegend: false, hoverinfo: 'skip' });
+      }
     }
 
     Plotly.react(div, [...underneath, ...traces], layout, {
@@ -355,16 +381,16 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
 
     if (zoomRef) {
       zoomRef.current = () => {
-        const held = zoom.current;
-        const ranges = rangesToDraw(unzoomed.current, held);
+        const zoomed = zoom.current;
+        const ranges = rangesToDraw(unzoomed.current, zoomed);
         const region = { y: ranges.y };
         if (ranges.y2) region.y2 = ranges.y2;
-        if (held.x) region.x = held.x.map((value) => 10 ** value);
+        if (zoomed.x) region.x = zoomed.x.map((value) => 10 ** value);
         return region;
       };
     }
     return undefined;
-  }, [shown, normalize, normalizeMode, theme, zoomRef, resetZoom, fitHeight, showBandsInView]);
+  }, [shown, emptyNote, normalize, normalizeMode, theme, zoomRef, resetZoom, fitHeight, showBandsInView]);
 
   // The plot is laid out while its tab may be hidden; fit it when the tab is shown.
   useEffect(() => {

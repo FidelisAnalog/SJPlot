@@ -459,6 +459,9 @@ export default function Explorer({ status, active, settings, onSettings, records
   // Kept the same from one render to the next unless the curves change. A new list each time
   // made the plot draw itself again on every render, which threw away the zoom.
   const drawable = useMemo(() => shown.filter((entry) => shownCurves(entry).length > 0), [shown]);
+  // The plot and the downloads are there as long as a file is, whether or not any curve is on.
+  const loaded = allSets.some((set) => finished[set.key]);
+  const anyOn = allSets.some((set) => set.visible && CURVES.some((curve) => set.show[curve.name] && set.has[curve.name]));
   // The title is filled in from what the loaded files share, and worked out again whenever
   // files come or go. Once the user edits it, it is theirs for the rest of the session.
   const autoTitle = useMemo(() => {
@@ -598,11 +601,14 @@ export default function Explorer({ status, active, settings, onSettings, records
 
       <ErrorDisplay message={error?.message} traceback={error?.traceback} />
 
-      <Paper sx={{ overflow: 'hidden', display: drawable.length ? 'block' : 'none' }}>
-        <ComparisonPlot shown={drawable} normalize={normalize ?? 1000} normalizeMode={view.normMode} active={active && drawable.length > 0} zoomRef={zoomRef} />
+      <Paper sx={{ overflow: 'hidden', display: loaded ? 'block' : 'none' }}>
+        <ComparisonPlot
+          shown={drawable} emptyNote={anyOn ? '' : 'No curves are on'}
+          normalize={normalize ?? 1000} normalizeMode={view.normMode} active={active && loaded} zoomRef={zoomRef}
+        />
       </Paper>
 
-      {drawable.length > 0 && (
+      {loaded && (
         <Paper sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
           <Typography variant="subtitle2" color="primary.light">Downloads</Typography>
           <Box sx={{ ...GRID, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' } }}>
@@ -614,10 +620,10 @@ export default function Explorer({ status, active, settings, onSettings, records
             <TextField {...field} label="Author" placeholder="Author Name" value={settings.author} onChange={(e) => onSettings({ ...settings, author: e.target.value })} autoComplete="off" slotProps={SHRINK} />
           </Box>
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5 }}>
-            <Button variant="contained" startIcon={<Download />} disabled={busy} onClick={downloadImage} sx={{ textTransform: 'none' }}>
+            <Button variant="contained" startIcon={<Download />} disabled={busy || !drawable.length} onClick={downloadImage} sx={{ textTransform: 'none' }}>
               Download image (PNG)
             </Button>
-            <Button variant="outlined" startIcon={<Download />} onClick={downloadCsv} sx={{ textTransform: 'none' }}>
+            <Button variant="outlined" startIcon={<Download />} disabled={!drawable.length} onClick={downloadCsv} sx={{ textTransform: 'none' }}>
               Download CSV
             </Button>
           </Box>
