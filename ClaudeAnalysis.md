@@ -507,11 +507,12 @@ numbers.
 
 ## Stage 6: Output
 
-- **CSV** (`csv_text`): one row per frequency that any of the four curves has, with the
-  columns Frequency, Amplitude, Crosstalk, 2nd Harmonic, 3rd Harmonic. A value is on the row
-  of the frequency it was measured at, and blank where a curve has no point there.
-  Frequencies are whole numbers, levels have two decimals, and a level that rounds to zero is
-  written 0.00.
+- **CSV** (`csv_text`): one row for every frequency of `BANDS` from the four curves' lowest
+  point to their highest, with the columns Frequency, Amplitude, Crosstalk, 2nd Harmonic,
+  3rd Harmonic. A value is on the row of the frequency it was measured at, and blank where
+  a curve has no point there; where no curve has one, the row is all blanks. Frequencies
+  are whole numbers, levels have two decimals, and a level that rounds to zero is written
+  0.00.
 - **The standard plot** (`draw_standard`, `standard_plot`): one or two measurements, in one of
   three styles, as a PNG at 192 dpi and as an SVG.
 - **The comparison** (`draw_comparison`, `comparison_plot`): any number of curve sets on one

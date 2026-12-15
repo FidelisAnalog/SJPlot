@@ -16,6 +16,7 @@ let ready = false;
 let initPromise = null;
 let statusListener = null;
 let records = [];
+let frequencies = [];
 
 /** @param {(message: string) => void} listener Called with each status message. */
 export function onStatus(listener) {
@@ -69,6 +70,10 @@ ${ENGINE_GLUE}
 
 def _sj_records():
     return _json.dumps({"ok": _sj.record_names()})
+
+
+def _sj_band_frequencies():
+    return _json.dumps({"ok": _sj.band_frequencies()})
 
 
 async def _sj_analyze_file(js_bytes, settings_json):
@@ -160,6 +165,7 @@ async function init() {
   pyodide.globals.set('_sj_status', status);
   pyodide.runPython(GLUE);
   records = JSON.parse(pyodide.runPython('_sj_records()')).ok;
+  frequencies = JSON.parse(pyodide.runPython('_sj_band_frequencies()')).ok;
 
   ready = true;
   await status('Ready');
@@ -192,6 +198,14 @@ async function ensureReady() {
  */
 export function recordNames() {
   return records;
+}
+
+/**
+ * Every frequency a curve can have a point at, from the engine's own table. Empty until Python is ready.
+ * @returns {number[]}
+ */
+export function bandFrequencies() {
+  return frequencies;
 }
 
 /** Call one of the glue functions and unwrap its JSON answer. No second try on failure. */

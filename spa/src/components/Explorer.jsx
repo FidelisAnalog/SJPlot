@@ -18,7 +18,7 @@ import {
   smoothingMark,
   titleByWhatIsShared,
 } from '../plot/comparison.js';
-import { drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
+import { bandFrequencies, drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
 import { analyzeInPool, startAnalysisPool, workersInUse } from '../services/analysisPool.js';
 import { NORM_MODE_NAMES, newRunId, track } from '../services/analytics.js';
 import { downloadUrl } from '../services/clipboard.js';
@@ -503,7 +503,7 @@ export default function Explorer({ status, active, settings, onSettings, records
 
   // A smoothing other than the default (or none) is noted in the CSV's curve headings: "30k L (1/6)".
   const downloadCsv = () => {
-    downloadUrl(`data:text/csv;charset=utf-8,${encodeURIComponent(comparisonCsv(drawable, smoothingMark(view.smoothing)))}`, `${base}.csv`);
+    downloadUrl(`data:text/csv;charset=utf-8,${encodeURIComponent(comparisonCsv(drawable, bandFrequencies(), smoothingMark(view.smoothing)))}`, `${base}.csv`);
     downloaded('csv');
   };
 

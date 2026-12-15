@@ -105,10 +105,15 @@ export function shownCurves(entry) {
 
 /**
  * One CSV: a frequency column, then one column per curve shown, headed by its legend label.
+ * Its rows and numbers follow the rules of the engine's own CSV (csv_text in SJPlot.py): a row
+ * for every frequency a curve can have a point at, from the curves' lowest point to their
+ * highest, a blank where a curve has none, and 0.00 for a level that rounds to zero, never -0.00.
+ *
+ * possible: every frequency a curve can have a point at, in order (bandFrequencies in pyBridge.js).
  * mark: the smoothing's fraction when it is to be noted (see smoothingMark). It is added to
  * each curve column's heading, "30k L (1/6)". Nothing else in the file changes.
  */
-export function comparisonCsv(shown, mark = '') {
+export function comparisonCsv(shown, possible, mark = '') {
   const columns = [];
   for (const entry of shown) {
     for (const curve of shownCurves(entry)) {
@@ -116,11 +121,14 @@ export function comparisonCsv(shown, mark = '') {
       columns.push({ head: entry.label + curve.suffix + (mark ? ` (${mark})` : ''), values: new Map(data.f.map((f, i) => [f, data.db[i]])) });
     }
   }
-  const freqs = [...new Set(columns.flatMap((column) => [...column.values.keys()]))].sort((a, b) => a - b);
+  const measured = [...new Set(columns.flatMap((column) => [...column.values.keys()]))].sort((a, b) => a - b);
+  const between = possible.filter((f) => f > measured[0] && f < measured[measured.length - 1]);
+  const freqs = [...new Set([...measured, ...between])].sort((a, b) => a - b);
+  const level = (db) => { const text = db.toFixed(2); return text === '-0.00' ? '0.00' : text; };
   const cell = (text) => (/[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
   const lines = [['Frequency', ...columns.map((column) => column.head)].map(cell).join(',')];
   for (const f of freqs) {
-    lines.push([String(Math.round(f)), ...columns.map((column) => (column.values.has(f) ? column.values.get(f).toFixed(2) : ''))].join(','));
+    lines.push([String(Math.round(f)), ...columns.map((column) => (column.values.has(f) ? level(column.values.get(f)) : ''))].join(','));
   }
   return `${lines.join('\r\n')}\r\n`;
 }

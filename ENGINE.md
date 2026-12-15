@@ -151,9 +151,15 @@ measured before it, the first one measured after it]`, and an empty list for a c
 none. See "Where points are missing" below.
 
 `csv_text(finished)` gives one finished measurement as CSV text, with the columns Frequency,
-Amplitude, Crosstalk, 2nd Harmonic, 3rd Harmonic. Every value is on the row of the frequency
-it was measured at, with a blank where a curve has no point there. Frequencies are whole
-numbers and levels have two decimals; a level that rounds to zero is written 0.00.
+Amplitude, Crosstalk, 2nd Harmonic, 3rd Harmonic. There is a row for every frequency a curve
+can have a point at, from the curves' lowest point to their highest. Every value is on the row
+of the frequency it was measured at, with a blank where a curve has no point there; where no
+curve has one, the row is all blanks. Frequencies are whole numbers and levels have two
+decimals; a level that rounds to zero is written 0.00.
+
+The Explorer's CSV is written by the page (`comparisonCsv` in `spa/src/plot/comparison.js`),
+which has the finished curves it draws. It follows the same rules, and takes the list of
+frequencies from `band_frequencies()`.
 
 ### The plot's settings
 
@@ -596,7 +602,7 @@ recolored for the dark page: the band and the six lighter line colors have entri
 page's color table (`spa/src/plot/themeSvg.js`) and dark values beside the others
 (`spa/src/components/PlotView.jsx`).
 
-The CSV is unchanged: a curve with no point at a frequency has a blank there.
+In a CSV a curve with no point at a frequency has a blank there.
 
 **Run time**, measured in Pyodide against the engine as it was before gaps were shown, on
 QR 2010 (gaps) and TRS-1007 (none):

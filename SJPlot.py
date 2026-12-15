@@ -1111,6 +1111,15 @@ BAND_FIRSTS = np.array([band["first"] for band in BANDS])
 BAND_STEPS = np.array([band["step"] for band in BANDS])
 
 
+def band_frequencies():
+    """
+    Every frequency a curve can have a point at, for a page that writes a CSV of its own.
+
+    Out: the frequencies of BANDS, in order.
+    """
+    return [frequency for band in BANDS for frequency in range(band["first"], band["last"] + 1, band["step"])]
+
+
 def _place(frequency):
     """One frequency's place among the frequencies of BANDS, counted from the first."""
     before = 0
@@ -1501,9 +1510,13 @@ def csv_text(finished):
     """
     One finished measurement as CSV text.
 
-    Every value is on the row of the frequency it was measured at, with a blank where
-    a curve has no point at that frequency. (The harmonic curves have fewer points
-    than the response.)
+    There is a row for every frequency of BANDS from the curves' lowest point to their
+    highest. Every value is on the row of the frequency it was measured at, with a blank
+    where a curve has no point at that frequency. (The harmonic curves have fewer points
+    than the response.) A frequency where no curve has a point is a row of blanks.
+
+    The Explorer's CSV is written by the page, which has its curves, by the same rules:
+    comparisonCsv in spa/src/plot/comparison.js.
 
     In:  one finished measurement.
     Out: text with the columns Frequency, Amplitude, Crosstalk, 2nd Harmonic, 3rd Harmonic.
@@ -1515,6 +1528,9 @@ def csv_text(finished):
 
     curves = [finished[name] for name in CURVE_NAMES]
     freqs = np.unique(np.concatenate([np.asarray(curve["f"], dtype=float) for curve in curves]))
+    if len(freqs) > 0:
+        possible = np.array(band_frequencies())
+        freqs = np.union1d(freqs, possible[(possible > freqs[0]) & (possible < freqs[-1])])
 
     columns = [np.char.mod('%d', freqs.astype(np.int64))]
     for curve in curves:
