@@ -77,13 +77,16 @@ function advancedRequest(s, file0, file1) {
  *           link: { note: string, file: {name: string, bytes: Uint8Array}|null, error: string } }} props
  *        active: this tab is the one showing. link: a file named in the page's address.
  *        records: the test records, as the engine lists them.
+ *        onSend: hands the plot's measurements to the Explorer; true if the Explorer took them.
+ *        sentRuns: the runs whose plots are in the Explorer now.
  */
-export default function StandardAdvanced({ mode, active, settings, onSettings, status, link, records }) {
+export default function StandardAdvanced({ mode, active, settings, onSettings, status, link, records, onSend, sentRuns }) {
   const [file0, setFile0] = useState(null); // { name, bytes }
   const [file1, setFile1] = useState(null);
   const linkNote = link.note;
   const [plot, setPlot] = useState(null);
   const [plotRun, setPlotRun] = useState(null); // what the plot's run was, for usage tracking
+  const [plotFiles, setPlotFiles] = useState(null); // the plot's measurements, file by file, for "Send to Explorer"
   const [error, setError] = useState(null); // { message, traceback }
 
   const chooseFile = useCallback((index) => (chosen) => {
@@ -129,12 +132,14 @@ export default function StandardAdvanced({ mode, active, settings, onSettings, s
     track('analysis_start', run);
     status.begin();
     try {
-      const results = [];
+      const measured = [];
       for (const file of request.files) {
-        results.push(...await analyzeFile(file.bytes, file.settings));
+        measured.push({ name: file.settings.name, results: await analyzeFile(file.bytes, file.settings) });
       }
+      const results = measured.flatMap((file) => file.results);
       setPlot(await drawStandardPlot(results, request.settings));
       setPlotRun(run);
+      setPlotFiles(measured);
       status.done(`Analysis complete (${((performance.now() - started) / 1000).toFixed(1)} s)`);
       track('analysis_finish', { ...run, outcome: 'ok', duration_ms: duration(), sample_rate: results[0]?.sample_rate });
     } catch (e) {
@@ -144,11 +149,18 @@ export default function StandardAdvanced({ mode, active, settings, onSettings, s
     }
   }, [mode, settings, file0, file1, status, link.file]);
 
-  // The plot was copied or downloaded, or its CSV was.
+  // The plot was copied, downloaded or sent to the Explorer, or its CSV was downloaded.
   const plotUsed = (event) => plotRun && track(event, {
     run_id: plotRun.run_id, mode: plotRun.mode, plot_style: plotRun.plot_style,
     test_record: plotRun.test_record, recording_type: plotRun.recording_type,
   });
+
+  // "Send to Explorer": the measurements go as they are, so nothing is analyzed again.
+  // The button is off while this plot is in the Explorer.
+  const inExplorer = Boolean(plotRun) && sentRuns.includes(plotRun.run_id);
+  const sendToExplorer = () => {
+    if (onSend({ runId: plotRun.run_id, files: plotFiles })) plotUsed('explorer_send');
+  };
 
   const { processing, pyReady } = status;
 
@@ -183,7 +195,7 @@ export default function StandardAdvanced({ mode, active, settings, onSettings, s
 
       {/* Drawn only while this tab is the one showing: two of matplotlib's drawings in the page at
           once would share element ids. The plot itself is kept, and is back when the tab is. */}
-      {active && <PlotView plot={plot} plotInfo={settings.plotInfo} onUse={plotUsed} />}
+      {active && <PlotView plot={plot} plotInfo={settings.plotInfo} onUse={plotUsed} onSend={sendToExplorer} sent={inExplorer} />}
     </Box>
   );
 }

@@ -33,6 +33,8 @@ The page has three tabs.
 
 **Explorer** is for comparing. Add as many files as you like; each is analyzed as it is added. Choose which curves of which files to show, how much smoothing to apply, and how the curves are leveled against each other (relative, absolute, or against one curve you pick as the reference). Download what is on screen as an image or as CSV.
 
+**Send to Explorer**, under a Standard or Advanced plot, puts that plot's recording in the Explorer and shows the Explorer. The recording arrives as it was analyzed, so nothing is analyzed again, and it is treated like any file added there: the Explorer's own smoothing, leveling and end frequency apply, not the plot's. Two files in Advanced arrive as two. While a plot is in the Explorer, the button under it is off.
+
 **Where points are missing.** A curve has a point every 5, 10, 20 or 100 Hz, depending on the frequency. Where a sweep sinks into noise, usually at the very top of a 50 kHz record, some of those points cannot be measured. Every plot marks such a stretch: a faint band behind the plot, and the line across the gap drawn weaker, in the curve's own color. A line at full strength through a band has its points; the weaker one is the curve they are missing from. On the Explorer's plot the band is there at any zoom. On an image (the Standard and Advanced plots, and the Explorer's download) the marks are drawn once a gap is large enough on the image to be seen.
 
 ### The recording

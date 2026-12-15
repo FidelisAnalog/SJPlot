@@ -42,6 +42,16 @@ export default function App() {
   const [processing, setProcessing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const statusRef = useRef(null);
+  const explorerTake = useRef(null); // set by the Explorer: takes a plot's measurements in
+  // The runs whose plots are in the Explorer now: "Send to Explorer" is off under such a plot.
+  const [sentRuns, setSentRuns] = useState([]);
+
+  /** "Send to Explorer", under a Standard or Advanced plot. True if the Explorer took the plot. */
+  const sendToExplorer = (sent) => {
+    if (!explorerTake.current?.(sent)) return false;
+    setTab('explorer');
+    return true;
+  };
 
   useEffect(() => {
     onStatus((message) => {
@@ -143,13 +153,13 @@ export default function App() {
         {/* All three stay in the page, each with its own files, settings and result, so none loses
             anything when another is shown. */}
         <Box sx={{ display: tab === 'standard' ? 'block' : 'none' }}>
-          <StandardAdvanced mode="standard" active={tab === 'standard'} status={statuses.standard} link={link} records={records} {...withAuthor(standard, setStandard)} />
+          <StandardAdvanced mode="standard" active={tab === 'standard'} status={statuses.standard} link={link} records={records} onSend={sendToExplorer} sentRuns={sentRuns} {...withAuthor(standard, setStandard)} />
         </Box>
         <Box sx={{ display: tab === 'advanced' ? 'block' : 'none' }}>
-          <StandardAdvanced mode="advanced" active={tab === 'advanced'} status={statuses.advanced} link={link} records={records} {...withAuthor(advanced, setAdvanced)} />
+          <StandardAdvanced mode="advanced" active={tab === 'advanced'} status={statuses.advanced} link={link} records={records} onSend={sendToExplorer} sentRuns={sentRuns} {...withAuthor(advanced, setAdvanced)} />
         </Box>
         <Box sx={{ display: tab === 'explorer' ? 'block' : 'none' }}>
-          <Explorer status={statuses.explorer} active={tab === 'explorer'} settings={{ author }} onSettings={(next) => setAuthor(next.author)} records={records} />
+          <Explorer status={statuses.explorer} active={tab === 'explorer'} takeRef={explorerTake} onSent={setSentRuns} settings={{ author }} onSettings={(next) => setAuthor(next.author)} records={records} />
         </Box>
         </>
       )}

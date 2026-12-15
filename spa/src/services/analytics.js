@@ -12,6 +12,7 @@
  *   analysis_finish    that run ended: the same fields, plus outcome, error_kind, duration_ms, sample_rate
  *   plot_download, plot_copy, csv_download
  *                      Standard or Advanced: the plot or its CSV was taken
+ *   explorer_send      Standard or Advanced: the plot was sent to the Explorer
  *   explorer_run       Explorer: the files added together have all finished
  *   explorer_download  Explorer: the image or the CSV was downloaded
  *   python_load_error  Python did not load

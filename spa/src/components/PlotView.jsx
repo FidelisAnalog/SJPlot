@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Box, Button, IconButton, Link, Paper, Tooltip, Typography } from '@mui/material';
-import { ContentCopy, Download } from '@mui/icons-material';
+import { ArrowForward, ContentCopy, Download } from '@mui/icons-material';
 import { themableSvg } from '../plot/themeSvg.js';
 import { copyImage, downloadUrl } from '../services/clipboard.js';
 import { CONTRIBUTE_URL } from '../config/testRecords.js';
@@ -41,12 +41,13 @@ const csvUrl = (text) => `data:text/csv;charset=utf-8,${encodeURIComponent(text)
 
 /**
  * The result of a standard run: the plot on the dark page (matplotlib's vector drawing,
- * recolored), copy and download of the white PNG, and the CSV download.
+ * recolored), copy and download of the white PNG, the CSV download, and "Send to Explorer".
  * Only one of these may be in the page at a time, because matplotlib gives every figure the
  * same element ids.
  * onUse is told when the plot is taken: 'plot_copy', 'plot_download' or 'csv_download'.
+ * onSend: "Send to Explorer" was pressed. sent: the plot is in the Explorer now, so the button is off.
  */
-export default function PlotView({ plot, plotInfo, onUse = () => {} }) {
+export default function PlotView({ plot, plotInfo, onUse = () => {}, onSend, sent = false }) {
   const markup = useMemo(() => (plot ? { __html: themableSvg(plot.svg) } : null), [plot]);
   const [notice, setNotice] = useState('');
   if (!plot) return null;
@@ -115,10 +116,16 @@ export default function PlotView({ plot, plotInfo, onUse = () => {} }) {
         />
       </Paper>
 
-      <Box sx={{ textAlign: 'center' }}>
-        <Button size="small" variant="outlined" startIcon={<Download />} onClick={downloadCsv} sx={{ textTransform: 'none' }}>
-          Download Plot CSV
-        </Button>
+      <Box sx={{ display: 'flex', justifyContent: 'center' }}>
+        {/* Two equal columns: both buttons are as wide as the wider one. */}
+        <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
+          <Button size="small" variant="outlined" startIcon={<Download />} onClick={downloadCsv} sx={{ textTransform: 'none' }}>
+            Download Plot CSV
+          </Button>
+          <Button size="small" variant="outlined" startIcon={<ArrowForward />} disabled={sent} onClick={onSend} sx={{ textTransform: 'none' }}>
+            Send to Explorer
+          </Button>
+        </Box>
       </Box>
     </Box>
   );

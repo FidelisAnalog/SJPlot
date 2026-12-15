@@ -58,6 +58,17 @@ const followMaster = (sets, master) => sets.map((set) => ({
   ...set, visible: master[groupOf(set)].visible, show: { ...master[groupOf(set)].show },
 }));
 
+/** A file's curve sets, from its measurements. Each takes the next color, and keeps it. */
+const curveSets = (id, results, nextColor) => results.map((result) => ({
+  key: `${id}:${result.channel || 'S'}`,
+  channel: result.channel,
+  color: nextColor.current++,
+  visible: true,
+  show: { response: true, crosstalk: false, h2: false, h3: false },
+  has: Object.fromEntries(CURVES.map((curve) => [curve.name, result[curve.name].f.length > 0])),
+  result,
+}));
+
 /** The checkbox and curve buttons of one curve set, as on a file card and on the "All files" row. */
 function CurveChoices({ name, visible, shown, has, onVisible, onShown }) {
   return (
@@ -200,8 +211,10 @@ function FileRow({ file, referenceMode, referenceKey, onRename, onRemove, onSet,
 /**
  * The comparison explorer: load several recordings and compare any mix of their curves.
  * A starting point. Nothing here is kept when the page is reloaded.
+ * takeRef.current is set to the function that takes a Standard or Advanced plot in: see below.
+ * onSent is told which plots sent here still have a card here, by their runs.
  */
-export default function Explorer({ status, active, settings, onSettings, records }) {
+export default function Explorer({ status, active, settings, onSettings, records, takeRef, onSent }) {
   const [files, setFiles] = useState([]);
   // The test record, the recording type, Custom's two RIAA settings and the equipment line
   // come back as they were left on the last visit. The title does not. The author is not the Explorer's own:
@@ -299,16 +312,7 @@ export default function Explorer({ status, active, settings, onSettings, records
       for (const [index, item] of items.entries()) {
         try {
           const results = await analyses[index];
-          // Each curve set takes the next color, and keeps it.
-          const sets = results.map((result) => ({
-            key: `${item.id}:${result.channel || 'S'}`,
-            channel: result.channel,
-            color: nextColor.current++,
-            visible: true,
-            show: { response: true, crosstalk: false, h2: false, h3: false },
-            has: Object.fromEntries(CURVES.map((curve) => [curve.name, result[curve.name].f.length > 0])),
-            result,
-          }));
+          const sets = curveSets(item.id, results, nextColor);
           // A linked file starts with the "All files" row's selection as it is now.
           setFiles((prev) => prev.map((f) => (f.id === item.id
             ? { ...f, status: 'done', sets: f.linked ? followMaster(sets, masterRef.current) : sets, sampleRate: results[0].sample_rate }
@@ -328,6 +332,33 @@ export default function Explorer({ status, active, settings, onSettings, records
       else status.failed(`${complete}, ${failed} of ${howMany} failed`);
     });
   }, [source, status, linkFiles]);
+
+  // "Send to Explorer", under a Standard or Advanced plot: that plot's measurements come in as
+  // they are, a card for each of its files, as if the files had been added here. Nothing is
+  // analyzed again. A plot whose cards are still here is not taken a second time.
+  // Returns whether the plot was taken.
+  takeRef.current = ({ runId, files: sent }) => {
+    if (files.some((file) => file.sentRun === runId)) return false;
+    // Linked if any link is on: the "All files" row's own, or any card's.
+    const linked = linkFiles || files.some((file) => file.linked && file.status !== 'error');
+    const cards = sent.map(({ name, results }) => {
+      const id = nextId.current++;
+      // A measurement carries the id it was analyzed under. Here it takes its card's.
+      const sets = curveSets(id, results.map((result) => ({ ...result, id })), nextColor);
+      return {
+        id, name, label: baseName(name), renamed: false, status: 'done', linked, sentRun: runId,
+        settings: { test_record: results[0]?.test_record },
+        sets: linked ? followMaster(sets, master) : sets, sampleRate: results[0]?.sample_rate,
+      };
+    });
+    setFiles((prev) => [...prev, ...cards]);
+    return true;
+  };
+
+  // The page is told which sent plots are still here, whenever that changes: "Send to Explorer"
+  // is off under such a plot.
+  const sentHere = [...new Set(files.map((file) => file.sentRun).filter(Boolean))].join(' ');
+  useEffect(() => { onSent(sentHere ? sentHere.split(' ') : []); }, [sentHere, onSent]);
 
   const removeFile = (id) => setFiles((prev) => prev.filter((f) => f.id !== id));
   // A name the user types is theirs: it is never worked out again.
