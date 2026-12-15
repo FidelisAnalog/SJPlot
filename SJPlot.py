@@ -807,11 +807,12 @@ CURVE_NAMES = ("response", "crosstalk", "h2", "h3")
 # The analysis goes over a sweep once per band. In each band the windows are 1/step seconds
 # long, so a window's spectrum has one line every `step` Hz, and only windows whose strongest
 # line lies from `first` to `last` are kept. `offset` is taken off the band's levels, in dB,
-# to put the bands at one level: a longer window reads higher.
+# to put the bands at one level: a longer window reads higher, by the sum of its weights
+# (ft_window) against the sum of the last band's window. The offsets are those sums at 96 kHz.
 BANDS = (
-    {"first": 20,   "last": 45,    "step": 5,   "offset": 26.03},
-    {"first": 50,   "last": 90,    "step": 10,  "offset": 19.995},
-    {"first": 100,  "last": 980,   "step": 20,  "offset": 13.99},
+    {"first": 20,   "last": 45,    "step": 5,   "offset": 26.0292},
+    {"first": 50,   "last": 90,    "step": 10,  "offset": 20.0082},
+    {"first": 100,  "last": 980,   "step": 20,  "offset": 13.9867},
     {"first": 1000, "last": 50000, "step": 100, "offset": 0},
 )
 

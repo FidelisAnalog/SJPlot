@@ -342,14 +342,17 @@ frequencies.
 
 | Band | Step | Window | Samples at 96 kHz | Offset |
 |---|---|---|---|---|
-| 20 to 45 Hz | 5 Hz | 200 ms | 19,200 | 26.03 dB |
-| 50 to 90 Hz | 10 Hz | 100 ms | 9,600 | 19.995 dB |
-| 100 to 980 Hz | 20 Hz | 50 ms | 4,800 | 13.99 dB |
+| 20 to 45 Hz | 5 Hz | 200 ms | 19,200 | 26.0292 dB |
+| 50 to 90 Hz | 10 Hz | 100 ms | 9,600 | 20.0082 dB |
+| 100 to 980 Hz | 20 Hz | 50 ms | 4,800 | 13.9867 dB |
 | 1 kHz to 50 kHz | 100 Hz | 10 ms | 960 | 0 dB |
 
-A longer window reads a steady tone higher, in proportion to its length:
-`20*log10(19200/960)` is 26.02 dB, `20*log10(9600/960)` is 20 dB, `20*log10(4800/960)` is
-13.98 dB. The band's offset is taken off its levels, which puts the four bands at one level.
+A longer window reads a steady tone higher, by the sum of its weights (`ft_window`) against
+the sum of the 960-sample window's. At 96 kHz that is 26.0292, 20.0082 and 13.9867 dB: a
+little more than the lengths alone give (26.02, 20 and 13.98 dB), because of how the window's
+weights are laid out. The band's offset is taken off its levels, which puts the four bands at
+one level: a flat sweep reads within 0.002 dB across them. At 176.4 and 192 kHz the sums are
+0.004 dB smaller, so there the three lower bands read 0.004 dB low against the band from 1 kHz.
 
 Long windows give fine frequency steps where the sweep moves slowly in Hz, and short windows
 keep up with the sweep where it moves fast.
