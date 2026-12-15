@@ -1,0 +1,11 @@
+{
+  "search_low": true,
+  "speed_correct": true,
+  "at_frequency": true,
+  "bands": [
+    {"first": 20, "last": 47.5, "step": 2.5, "offset": 32.05},
+    {"first": 50, "last": 95, "step": 5, "offset": 26.0292},
+    {"first": 100, "last": 980, "step": 20, "offset": 13.9867},
+    {"first": 1000, "last": 50000, "step": 100, "offset": 0}
+  ]
+}

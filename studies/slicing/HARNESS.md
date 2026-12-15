@@ -127,11 +127,34 @@ To score an engine the way round one did:
     python3 rec_diff.py branch
     python3 rec_twocut.py out/branch -each
 
-The prototype's tags: A `{"search_low": true}`; B adds `"speed_correct": true`; C adds
-`"slow_m": 1.5`; D adds `"fast_m": …`; E is A, B and `"at_frequency": true`; F is E with
-`"slow_m": 1.5`; G and H are other `"bands"`; T0 and T1 are `"file_by_track"`. The exact band
-tables of G and H and the values of `fast_m` and `track_reach` were not kept; `make_proto.py`
-shows what each switch takes.
+The prototype's tags, with the switches each was run with:
+
+| Tag | Switches |
+|---|---|
+| A | `{"search_low": true}` |
+| B | `{"search_low": true, "speed_correct": true}` |
+| C | `{"search_low": true, "speed_correct": true, "slow_m": 1.5}` |
+| D | `{"search_low": true, "speed_correct": true, "slow_m": 1.5, "fast_m": 1.0}` |
+| E | `{"search_low": true, "speed_correct": true, "at_frequency": true}` |
+| F | `{"search_low": true, "speed_correct": true, "at_frequency": true, "slow_m": 1.5}` |
+| G | E's switches and another table of bands: the file `opts_G.json` |
+| H | E's switches and another table of bands: the file `opts_H.json` |
+| T0 | `{"file_by_track": true, "track_reach": 0, "speed_correct": true, "at_frequency": true}` |
+| T1 | `{"file_by_track": true, "track_reach": 1, "speed_correct": true, "at_frequency": true}` |
+
+The two band tables, as `opts_G.json` and `opts_H.json` in `harness/` hold them (the top band,
+1 kHz up in 100 Hz steps, is today's in both):
+
+| Tag | What it tries | Bands below 1 kHz |
+|---|---|---|
+| G | Points every 2.5 Hz at the bottom | 20 to 47.5 Hz in 2.5 Hz steps; 50 to 95 Hz in 5 Hz steps; 100 to 980 Hz in 20 Hz steps |
+| H | Bands starting on higher lines | 20 to 65 Hz in 5 Hz steps; 70 to 190 Hz in 10 Hz steps; 200 to 980 Hz in 20 Hz steps |
+
+To run one again:
+
+    ./cand.sh G "$(cat opts_G.json)"
+
+`make_proto.py` shows what each switch takes.
 
 ### Round two
 
