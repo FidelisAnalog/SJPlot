@@ -4,9 +4,10 @@ import {
   FormControlLabel, IconButton, InputBase, MenuItem, Paper, TextField,
   ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material';
-import { Close, CloudUpload, Download, Link as LinkIcon, LinkOff } from '@mui/icons-material';
+import { Close, CloudUpload, Download, DragIndicator, Link as LinkIcon, LinkOff, VerticalAlignBottom, VerticalAlignTop } from '@mui/icons-material';
 import ComparisonPlot from './ComparisonPlot.jsx';
 import ErrorDisplay from './ErrorDisplay.jsx';
+import { CARD_WITH_STRIP, MOVING_CARD, MoveStrip, useCardMove } from './cardMove.jsx';
 import { GRID } from './StandardForm.jsx';
 import { fileNameBase } from './PlotView.jsx';
 import {
@@ -101,13 +102,22 @@ const SWATCH = { width: 14, height: 14, flexShrink: 0 };
  * the loaded files have (Left and Right when some file has both sweeps, Sweep when some file
  * has one), made once for every linked file. Its link sets all the files at once, linked or on
  * their own, and is what new files start as. Its X removes every file, after asking.
+ *
+ * It is above or below the file cards, and its strip's arrow moves it to the other end. It has the
+ * fill of the cards that act on everything: "Files to add", the smoothing card and "Downloads".
  */
-function MasterRow({ master, groups, counts, linkFiles, onMaster, onLinkFiles, onRemoveAll }) {
+function MasterRow({ master, groups, counts, linkFiles, atTop, onMaster, onLinkFiles, onRemoveAll, onAtTop }) {
   const [asking, setAsking] = useState(false);
   const patchGroup = (group, patch) => onMaster({ ...master, [group]: { ...master[group], ...patch } });
   const files = `${counts.files} ${counts.files === 1 ? 'file' : 'files'}`;
   return (
-    <Paper variant="outlined" sx={{ p: 1.5 }}>
+    // The border, unseen, keeps its contents in line with the file cards', which have one.
+    <Paper sx={{ ...CARD_WITH_STRIP, border: '1px solid transparent' }}>
+      <Tooltip title={atTop ? 'Move below the files' : 'Move above the files'} placement="right">
+        <MoveStrip aria-label={atTop ? 'Move below the files' : 'Move above the files'} onClick={() => onAtTop(!atTop)}>
+          {atTop ? <VerticalAlignBottom fontSize="small" /> : <VerticalAlignTop fontSize="small" />}
+        </MoveStrip>
+      </Tooltip>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           {/* Spaced as a file card's name box is, so the two headers are the same height. */}
@@ -152,20 +162,31 @@ function MasterRow({ master, groups, counts, linkFiles, onMaster, onLinkFiles, o
 
 /**
  * A row per file: a name that can be edited, a status line, its link to the "All files" row,
- * a remove button, and its curve sets under it.
+ * a remove button, and its curve sets under it. The strip on its left is what it is moved by.
+ * move: the card's and the strip's props from useCardMove.
  */
-function FileRow({ file, referenceMode, referenceKey, onRename, onRemove, onSet, onReference, onLink }) {
+function FileRow({ file, referenceMode, referenceKey, move, onRename, onRemove, onSet, onReference, onLink }) {
   const failed = file.status === 'error';
   return (
-    <Paper variant="outlined" sx={{ p: 1.5, borderColor: failed ? 'error.main' : 'divider' }}>
+    <Paper
+      variant="outlined" {...move.card(file.id)}
+      sx={{ ...CARD_WITH_STRIP, ...MOVING_CARD, borderColor: failed ? 'error.main' : 'divider', cursor: 'grab', userSelect: 'none' }}
+    >
+      <MoveStrip aria-label={`Move ${file.label}`} {...move.strip(file.id)} sx={{ cursor: 'inherit', touchAction: 'none' }}>
+        <DragIndicator fontSize="small" />
+      </MoveStrip>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <InputBase
             value={file.label} onChange={(e) => onRename(file.id, e.target.value)} spellCheck={false}
             inputProps={{ 'aria-label': 'Name', title: `${file.name} — click to rename` }}
-            sx={{ width: '100%', fontWeight: 600 }}
+            sx={{ width: '100%', fontWeight: 600, userSelect: 'text' }}
           />
-          <Typography variant="caption" color={failed ? 'error.light' : 'text.secondary'} sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+          {/* A failed file's message can be selected and copied. */}
+          <Typography
+            variant="caption" color={failed ? 'error.light' : 'text.secondary'} {...(failed ? { 'data-no-move': '' } : {})}
+            sx={{ display: 'block', overflowWrap: 'anywhere', ...(failed ? { userSelect: 'text', cursor: 'text' } : {}) }}
+          >
             {statusLine(file)}
           </Typography>
         </Box>
@@ -240,11 +261,13 @@ export default function Explorer({ status, active, settings, onSettings, records
   // later take the selection as it is then.
   const [master, setMaster] = useState(MASTER_START);
   const [linkFiles, setLinkFiles] = useState(() => loadExplorerSettings().linkFiles);
+  // Whether the "All files" card is above the file cards or below them. Kept between visits.
+  const [masterAtTop, setMasterAtTop] = useState(() => loadExplorerSettings().masterAtTop);
   const masterRef = useRef(master);
   masterRef.current = master;
   useEffect(() => {
-    saveExplorerSettings({ ...source, equipInfo: view.equipInfo, linkFiles });
-  }, [source, view.equipInfo, linkFiles]);
+    saveExplorerSettings({ ...source, equipInfo: view.equipInfo, linkFiles, masterAtTop });
+  }, [source, view.equipInfo, linkFiles, masterAtTop]);
   const [titleEdited, setTitleEdited] = useState(false);
   const [pickedReference, setPickedReference] = useState(null);
   const [finished, setFinished] = useState({}); // curve set key -> finished curves
@@ -399,6 +422,15 @@ export default function Explorer({ status, active, settings, onSettings, records
   const visibleKeys = allSets.filter((set) => set.visible).map((set) => set.key);
   const referenceKey = visibleKeys.includes(pickedReference) ? pickedReference : (visibleKeys[0] ?? null);
 
+  // The cards' order is the order of the legend, of the curves on the plot and of the CSV's columns.
+  // Moving a card changes nothing else: a curve set keeps its color, and a reference nobody picked
+  // (the first one shown) is held, so a move never shifts the curves' levels.
+  const move = useCardMove((ids) => {
+    if (referenceMode) setPickedReference(referenceKey);
+    const place = (file) => { const index = ids.indexOf(file.id); return index < 0 ? ids.length : index; };
+    setFiles((prev) => [...prev].sort((a, b) => place(a) - place(b)));
+  });
+
   const normalize = /^\s*\d+\s*$/.test(view.normalize) ? parseInt(view.normalize, 10) : null;
   const endF = String(view.endF).trim() === '' ? null : parseInt(view.endF, 10);
 
@@ -482,6 +514,14 @@ export default function Explorer({ status, active, settings, onSettings, records
   const setSourceField = (key) => (e) => setSource({ ...source, [key]: e.target.value });
   const setViewField = (key) => (e) => setView({ ...view, [key]: e.target.value });
   const field = { size: 'small', fullWidth: true };
+  const masterCard = (
+    <MasterRow
+      key="all" master={master} groups={['L', 'R', 'S'].filter((group) => allSets.some((set) => groupOf(set) === group))}
+      counts={{ files: files.length, linked: files.filter((file) => file.linked && file.status !== 'error').length }}
+      linkFiles={linkFiles} atTop={masterAtTop}
+      onMaster={changeMaster} onLinkFiles={linkAllFiles} onRemoveAll={() => setFiles([])} onAtTop={setMasterAtTop}
+    />
+  );
   const busy = status.processing || !status.pyReady;
 
   return (
@@ -533,17 +573,14 @@ export default function Explorer({ status, active, settings, onSettings, records
 
       {files.length > 0 && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-          <MasterRow
-            master={master} groups={['L', 'R', 'S'].filter((group) => allSets.some((set) => groupOf(set) === group))}
-            counts={{ files: files.length, linked: files.filter((file) => file.linked && file.status !== 'error').length }}
-            linkFiles={linkFiles} onMaster={changeMaster} onLinkFiles={linkAllFiles} onRemoveAll={() => setFiles([])}
-          />
+          {masterAtTop && masterCard}
           {namedFiles.map((file) => (
             <FileRow
-              key={file.id} file={file} referenceMode={referenceMode} referenceKey={referenceKey}
+              key={file.id} file={file} referenceMode={referenceMode} referenceKey={referenceKey} move={move}
               onRename={renameFile} onRemove={removeFile} onSet={patchSet} onReference={setPickedReference} onLink={linkFile}
             />
           ))}
+          {!masterAtTop && masterCard}
         </Box>
       )}
 

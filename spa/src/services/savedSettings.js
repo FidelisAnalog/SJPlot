@@ -82,8 +82,8 @@ export function saveAuthor(author) {
 
 /**
  * The Explorer's inputs kept between visits: the test record, the recording type, the RIAA mode
- * and inverse used when the recording type is "Custom", the equipment line, and whether files
- * are linked to the "All files" row. Its title is not kept, and the author is the shared one above.
+ * and inverse used when the recording type is "Custom", the equipment line, whether files are
+ * linked to the "All files" row, and whether that row is above the file cards. Its title is not kept, and the author is the shared one above.
  */
 const EXPLORER_KEY = 'sjplot_explorer';
 
@@ -94,6 +94,7 @@ export const DEFAULT_EXPLORER_SETTINGS = {
   riaaInverse: false,
   equipInfo: '',
   linkFiles: true,
+  masterAtTop: false,
 };
 
 export function loadExplorerSettings() {
