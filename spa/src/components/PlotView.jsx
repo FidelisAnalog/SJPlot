@@ -21,6 +21,15 @@ const DARK_ROLES = {
   '--plot-right': '#ff5b5b',
   '--plot-right-h2': '#ffa040',
   '--plot-right-h3': '#ffe45c',
+  // Where a curve has no measured points, as on the Explorer's plot: a band a little lighter
+  // than the background and fainter than the grid, and each line at half its brightness.
+  '--plot-gap-band': '#2e3235',
+  '--plot-left-gap': '#2e4e80',
+  '--plot-left-h2-gap': '#1c6380',
+  '--plot-left-h3-gap': '#487880',
+  '--plot-right-gap': '#802e2e',
+  '--plot-right-h2-gap': '#805020',
+  '--plot-right-h3-gap': '#80722e',
 };
 
 /** Base of the download names: the title with " / " as "_", or SJPlot if the title is blank. */

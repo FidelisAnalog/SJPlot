@@ -18,6 +18,15 @@ export const ROLES = {
   '#ff8000': '--plot-right-h2',
   '#ffdf00': '--plot-right-h3',
   '#cccccc': '--plot-legend-edge',
+  // Where a curve has no measured points: the band behind the plot, and each line's lighter
+  // color across the gap (the engine's gap_line_color of the six line colors above).
+  '#e2e2e2': '--plot-gap-band',
+  '#8080ff': '--plot-left-gap',
+  '#ff8080': '--plot-right-gap',
+  '#80c0ff': '--plot-left-h2-gap',
+  '#80efff': '--plot-left-h3-gap',
+  '#ffc080': '--plot-right-h2-gap',
+  '#ffef80': '--plot-right-h3-gap',
   // The normalize marker and the "SJ" watermark.
   '#bf00bf': '--plot-marker',
 };

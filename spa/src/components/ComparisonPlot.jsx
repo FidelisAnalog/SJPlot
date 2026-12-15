@@ -19,12 +19,59 @@ const LINES = {
 };
 const OPACITY = { h3: 0.7 };
 
+/**
+ * Where a curve has no measured points (its gaps, as the engine lists them): a band behind the
+ * plot, and the line across the gap drawn weaker, in the curve's own color.
+ */
+const GAP_BAND = '#252525';      // a little lighter than the plot's background, fainter than its grid lines
+const GAP_BAND_MIN_PX = 3;       // a band is never narrower than this, so it shows at any zoom
+const GAP_LINE_STRENGTH = 0.5;   // the line across a gap keeps this much of its brightness
+
+/** A color at GAP_LINE_STRENGTH of its brightness: "#ff7f0e" -> "#804007". */
+const weaker = (hex) => `#${[1, 3, 5].map((at) => Math.round(parseInt(hex.slice(at, at + 2), 16) * GAP_LINE_STRENGTH).toString(16).padStart(2, '0')).join('')}`;
+
+/**
+ * One curve's points, split at its gaps.
+ * @param {{ f: number[], db: number[], gaps?: number[][] }} data gaps: [the last frequency measured
+ *        before a gap, the first one measured after it], as the engine gives them.
+ * @returns {{ measured, across, alone, spans }} the first three each { x, y }:
+ *   measured: the curve, with a break at every gap;
+ *   across:   the straight line over each gap, from the point before it to the point after;
+ *   alone:    the measured points that have a gap on each side, which no line reaches;
+ *   spans:    where each of those straight lines is: { before, after } in Hz and { low, high } in dB.
+ */
+function splitAtGaps(data) {
+  const gaps = data.gaps ?? [];
+  if (!gaps.length) return { measured: { x: data.f, y: data.db }, across: null, alone: null, spans: [] };
+  const after = new Set(gaps.map((gap) => gap[1]));
+  const before = new Set(gaps.map((gap) => gap[0]));
+  const measured = { x: [], y: [] };
+  const across = { x: [], y: [] };
+  const alone = { x: [], y: [] };
+  const spans = [];
+  data.f.forEach((f, i) => {
+    if (i > 0 && after.has(f) && before.has(data.f[i - 1])) {
+      // A point with no level breaks the line.
+      measured.x.push(Math.sqrt(f * data.f[i - 1])); measured.y.push(null);
+      across.x.push(data.f[i - 1], f, f); across.y.push(data.db[i - 1], data.db[i], null);
+      spans.push({ before: data.f[i - 1], after: f, low: Math.min(data.db[i - 1], data.db[i]), high: Math.max(data.db[i - 1], data.db[i]) });
+    }
+    measured.x.push(f); measured.y.push(data.db[i]);
+    if (after.has(f) && before.has(f)) { alone.x.push(f); alone.y.push(data.db[i]); }
+  });
+  return { measured, across, alone: alone.x.length ? alone : null, spans };
+}
+
+/** Whether the line across a gap reaches into a dB range: its band is shown only then. */
+const reaches = (span, range) => span.high >= Math.min(...range) && span.low <= Math.max(...range);
+
 /** Lowest and highest value across some traces, with a little room, or null if there are none. */
 function extent(traces) {
   let low = Infinity;
   let high = -Infinity;
   for (const trace of traces) {
     for (const y of trace.y) {
+      if (y === null) continue;
       if (y < low) low = y;
       if (y > high) high = y;
     }
@@ -94,6 +141,7 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
   const moving = useRef(false);     // true while this code, not the user, is moving the ranges
   const listening = useRef(false);
   const height = useRef(HEIGHT);    // the whole plot's height now; more than HEIGHT when the legend runs to several rows
+  const bands = useRef([]);         // one per gap drawn, in the order of their shapes: { low, high, axis, shown }
   const theme = useTheme();
 
   // The legend is under the plot and can run to many rows. Plotly makes room for it by squeezing
@@ -110,6 +158,24 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
     Plotly.relayout(div, { height: needed });
   }, []);
 
+  // A band runs the plot's full height, so it would stay when the dB range is moved away from
+  // the line across its gap. It is shown only while that line is inside the dB range.
+  const showBandsInView = useCallback(() => {
+    const div = divRef.current;
+    const showing = div?._fullLayout;
+    if (!showing) return;
+    const changes = {};
+    bands.current.forEach((band, index) => {
+      const range = (band.axis === 'y2' ? showing.yaxis2 : showing.yaxis)?.range;
+      if (!range || reaches(band, range) === band.shown) return;
+      band.shown = !band.shown;
+      // Each band is two shapes: see the layout's shapes.
+      changes[`shapes[${2 * index}].visible`] = band.shown;
+      changes[`shapes[${2 * index + 1}].visible`] = band.shown;
+    });
+    if (Object.keys(changes).length) Plotly.relayout(div, changes);
+  }, []);
+
   const resetZoom = useCallback(() => {
     const div = divRef.current;
     if (!div || !unzoomed.current) return;
@@ -120,8 +186,8 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       'xaxis.range': full.x.slice(),
       'yaxis.range': full.y.slice(),
       ...(full.y2 ? { 'yaxis2.range': full.y2.slice() } : {}),
-    }).finally(() => { moving.current = false; });
-  }, []);
+    }).finally(() => { moving.current = false; showBandsInView(); });
+  }, [showBandsInView]);
 
   useEffect(() => {
     const div = divRef.current;
@@ -132,24 +198,47 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
     const anyHarmonic = kinds.includes('h2') || kinds.includes('h3');
     const secondAxis = anyResponse && anyHarmonic;
 
+    // traces: the curves themselves. underneath: the lines across their gaps, drawn first so
+    // they lie under every curve. bands: one for each gap.
     const traces = [];
+    const underneath = [];
+    const gapSpans = [];
     for (const entry of shown) {
       shownCurves(entry).forEach((curve, index) => {
         const data = entry.curves[curve.name];
         const harmonic = curve.name === 'h2' || curve.name === 'h3';
-        traces.push({
+        const { measured, across, alone, spans } = splitAtGaps(data);
+        const color = colorOf(entry.set.color);
+        const kind = {
           type: 'scatter',
-          mode: 'lines',
-          x: data.f,
-          y: data.db,
-          name: entry.label + curve.short,
           legendgroup: entry.key,
-          showlegend: index === 0,
-          line: { color: colorOf(entry.set.color), ...LINES[curve.name] },
           opacity: OPACITY[curve.name] ?? 1,
           yaxis: harmonic && secondAxis ? 'y2' : 'y',
+        };
+        traces.push({
+          ...kind,
+          mode: 'lines',
+          x: measured.x,
+          y: measured.y,
+          name: entry.label + curve.short,
+          showlegend: index === 0,
+          line: { color, ...LINES[curve.name] },
           hovertemplate: '%{y:.2f} dB<extra>%{fullData.name}</extra>',
         });
+        if (across) {
+          underneath.push({
+            ...kind, mode: 'lines', x: across.x, y: across.y, showlegend: false, hoverinfo: 'skip',
+            line: { color: weaker(color), ...LINES[curve.name] },
+          });
+          gapSpans.push(...spans.map((span) => ({ ...span, axis: kind.yaxis })));
+        }
+        if (alone) {
+          // As thick as the line, so it reads as a piece of the curve and not as a mark on it.
+          underneath.push({
+            ...kind, mode: 'markers', x: alone.x, y: alone.y, showlegend: false, hoverinfo: 'skip',
+            marker: { color, size: LINES[curve.name].width },
+          });
+        }
       });
     }
 
@@ -180,6 +269,8 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
     const ranges = rangesToDraw(full, zoom.current);
     const drawn = { x: [...ranges.x], y: [...ranges.y], y2: ranges.y2 ? [...ranges.y2] : null };
 
+    bands.current = gapSpans.map((span) => ({ ...span, shown: reaches(span, span.axis === 'y2' ? drawn.y2 : drawn.y) }));
+
     const grid = 'rgba(255,255,255,0.10)';
     const line = 'rgba(255,255,255,0.25)';
     const axis = { gridcolor: grid, linecolor: line, zeroline: true, zerolinecolor: line, showline: true };
@@ -209,10 +300,22 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
           range: drawn.y2, autorange: false,
         },
       } : {}),
-      // The normalize marker: an "x" at 0 dB when every curve is set to the same point, otherwise a line.
-      shapes: inRange && normalizeMode !== 'same_point' ? [{
-        type: 'line', xref: 'x', yref: 'paper', x0: normalize, x1: normalize, y0: 0, y1: 1, line: { color: MARKER, width: 1 },
-      }] : [],
+      shapes: [
+        // A band over each gap, under the grid: the gap's own width, and a line down its middle
+        // that keeps it GAP_BAND_MIN_PX wide however far out the plot is zoomed.
+        ...bands.current.flatMap(({ before, after, shown }) => {
+          const band = { xref: 'x', yref: 'paper', y0: 0, y1: 1, layer: 'below', visible: shown };
+          const middle = Math.sqrt(before * after);
+          return [
+            { ...band, type: 'rect', x0: before, x1: after, fillcolor: GAP_BAND, line: { width: 0 } },
+            { ...band, type: 'line', x0: middle, x1: middle, line: { color: GAP_BAND, width: GAP_BAND_MIN_PX } },
+          ];
+        }),
+        // The normalize marker: an "x" at 0 dB when every curve is set to the same point, otherwise a line.
+        ...(inRange && normalizeMode !== 'same_point' ? [{
+          type: 'line', xref: 'x', yref: 'paper', x0: normalize, x1: normalize, y0: 0, y1: 1, line: { color: MARKER, width: 1 },
+        }] : []),
+      ],
     };
     if (inRange && normalizeMode === 'same_point') {
       traces.push({
@@ -221,7 +324,7 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       });
     }
 
-    Plotly.react(div, traces, layout, {
+    Plotly.react(div, [...underneath, ...traces], layout, {
       responsive: true,
       displaylogo: false,
       // Double-click is handled below, so it goes back to the unzoomed ranges worked out here.
@@ -245,6 +348,7 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
         if (keys.some((key) => key.startsWith('yaxis.range'))) next.y = showing.yaxis.range.slice();
         if (keys.some((key) => key.startsWith('yaxis2.range')) && showing.yaxis2) next.y2 = showing.yaxis2.range.slice();
         zoom.current = next;
+        if (keys.some((key) => key.includes('axis') && key.includes('.range'))) showBandsInView();
       });
       div.on('plotly_doubleclick', resetZoom);
     });
@@ -260,7 +364,7 @@ export default function ComparisonPlot({ shown, normalize, normalizeMode, active
       };
     }
     return undefined;
-  }, [shown, normalize, normalizeMode, theme, zoomRef, resetZoom, fitHeight]);
+  }, [shown, normalize, normalizeMode, theme, zoomRef, resetZoom, fitHeight, showBandsInView]);
 
   // The plot is laid out while its tab may be hidden; fit it when the tab is shown.
   useEffect(() => {

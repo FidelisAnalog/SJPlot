@@ -70,7 +70,7 @@ export function levelsFromShown(files, finished, mode) {
       const done = finished[set.key];
       const move = done.level - done.own_level;
       if (!move) continue;
-      const moved = Object.fromEntries(CURVES.map((curve) => [curve.name, { f: done[curve.name].f, db: done[curve.name].db.map((value) => value + move) }]));
+      const moved = Object.fromEntries(CURVES.map((curve) => [curve.name, { ...done[curve.name], db: done[curve.name].db.map((value) => value + move) }]));
       out[set.key] = { ...done, ...moved, level: done.own_level };
     }
   }

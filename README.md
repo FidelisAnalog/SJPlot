@@ -20,6 +20,7 @@ Earlier versions, up to 18.7.0, were a Python script run from the command line w
 - **Normalization**: choose the frequency set to 0 dB, and whether each channel is leveled on its own or both keep their true difference.
 - **Three plot styles**: dual axis with a zoomed response plot above it, single axis, or dual axis.
 - **Compare many recordings**: the Explorer puts any mix of curves from several files on one plot.
+- **Missing points are shown**: where a curve has no measured points, the plot is shaded and the line across the gap is drawn weaker.
 - **Take the result with you**: copy or download the plot as an image, and download the curves as CSV.
 
 ## Using the page
@@ -31,6 +32,8 @@ The page has three tabs.
 **Advanced** adds a second file (for a left and a right sweep recorded separately) and the settings Standard chooses for you: the RIAA mode and whether it is inverted, the frequency set to 0 dB, relative or absolute normalization, and the start and end frequency of the plot.
 
 **Explorer** is for comparing. Add as many files as you like; each is analyzed as it is added. Choose which curves of which files to show, how much smoothing to apply, and how the curves are leveled against each other (relative, absolute, or against one curve you pick as the reference). Download what is on screen as an image or as CSV.
+
+**Where points are missing.** A curve has a point every 5, 10, 20 or 100 Hz, depending on the frequency. Where a sweep sinks into noise, usually at the very top of a 50 kHz record, some of those points cannot be measured. Every plot marks such a stretch: a faint band behind the plot, and the line across the gap drawn weaker, in the curve's own color. A line at full strength through a band has its points; the weaker one is the curve they are missing from. On the Explorer's plot the band is there at any zoom. On an image (the Standard and Advanced plots, and the Explorer's download) the marks are drawn once a gap is large enough on the image to be seen.
 
 ### The recording
 - A WAV file, mono or stereo.

@@ -145,6 +145,11 @@ The page's Explorer uses the two in `balance`: when a recording's left is not sh
 moves the right by their difference, so the right sits at 0 dB itself, without asking the
 engine again.
 
+Each finished curve also carries `gaps`: where it has no measured points. `gaps(frequencies)`
+gives the same for any curve's frequency list: one item per gap, `[the last frequency
+measured before it, the first one measured after it]`, and an empty list for a curve with
+none. See "Where points are missing" below.
+
 `csv_text(finished)` gives one finished measurement as CSV text, with the columns Frequency,
 Amplitude, Crosstalk, 2nd Harmonic, 3rd Harmonic. Every value is on the row of the frequency
 it was measured at, with a blank where a curve has no point there. Frequencies are whole
@@ -202,6 +207,9 @@ The curves come in finished, so `"smoothing"` in a comparison's settings smooths
 It is only shown: when it is neither the default nor none, its fraction ("1/6") is written
 just left of the SJ mark, on the mark's baseline and in its color. The mark does not move.
 `smoothing_mark(settings)` gives the fraction, and "" for the default and for none.
+
+Where a curve has no measured points, the image shows it once a gap is large enough on the
+image to be seen: see "Where points are missing" below.
 
 To draw only a region, add `"view"` to the comparison's settings:
 `{"x": [low Hz, high Hz], "y": [low dB, high dB], "y2": [low dB, high dB]}`. Any of the
@@ -363,7 +371,8 @@ that frequency (the 2nd and 3rd harmonic).
    unchanged.
 
 A window in which something else is louder than the sweep is filed at that other thing's
-frequency and is lost to the curve. Nothing tries to recover it.
+frequency and is lost to the curve. Nothing tries to recover it. A frequency left with no
+window has no point; the plots show where (see "Where points are missing").
 
 ### The harmonics at a band's first points
 
@@ -520,6 +529,9 @@ Top to bottom in the section:
 - **Curves.** `draw_curve_set` draws the curves of one curve set onto the axes it is given,
   with the colors and line styles it is given. The standard plot and the comparison both
   draw with it.
+- **Where points are missing.** `draw_gaps` marks the stretches where a curve has no
+  measured points (below). The standard plot and the comparison both call it, last, when
+  their ranges are final.
 - **The standard plot.** `draw_standard_curves` and `draw_standard_legend`; its dB ranges
   (below: `single_plot_range`, `response_range`, `dual_axis_range`); the three kinds of
   plot, `single_plot`, `dual_axis_plot` and `response_plot`; `draw_plus_minus_boxes`;
@@ -531,6 +543,65 @@ Top to bottom in the section:
   the plot (`draw_comparison_legend`); the smoothing fraction beside the SJ mark
   (`draw_smoothing_fraction`).
 - **Saving.** `figure_png`, `figure_svg`; `standard_plot` and `comparison_plot` draw and save.
+
+### Where points are missing
+
+A curve can have a point at every frequency of the analysis's bands: every 5 Hz from 20 Hz,
+every 10 Hz from 50 Hz, every 20 Hz from 100 Hz, every 100 Hz from 1 kHz. Between a curve's
+first point and its last, a frequency that no window landed on has no point. A gap is one
+such frequency, or several in a row. A plot's line runs straight from the point before a gap
+to the point after it, and smoothing treats that straight line as part of the curve, so
+without a mark a reader cannot tell it from measured points.
+
+`gaps(frequencies)` lists a curve's gaps. The usual curve has none, and that is told from
+its two ends alone: it has as many points as there are band frequencies from its first to
+its last.
+
+On the 13 full recordings, two have gaps, both where the sweep is sinking into noise at the
+top of a 50 kHz record: QR 2010 (12 missing points on each channel's response and crosstalk,
+between 35 and 44 kHz) and STR 120's left channel (one, at 47.3 kHz). No harmonic curve has
+any, and no curve has one below 20 kHz.
+
+**How a gap is shown** (`draw_gaps`):
+
+- A band behind the plot, under the grid, from the point before the gap to the point after
+  it (`GAP_BAND_COLOR`), and never narrower than 6 pixels of the saved image
+  (`GAP_BAND_MIN_POINTS`).
+- The line is still drawn across the gap, but lighter: half its own color and half white
+  (`GAP_LINE_STRENGTH`, `gap_line_color`). It keeps its line style, so crosstalk stays
+  dash-dot. A line at full strength through a band has its points there; the lighter one is
+  the curve they are missing from.
+- A measured point with a gap on each side, which no full-strength line reaches, is drawn
+  as a point as thick as the line.
+
+**When.** Only when a gap can be seen at the size it is drawn. The stretch of line across
+each gap is measured on the image, along the line, so a gap where the curve is falling
+steeply counts for its whole length and not only for its width. When the longest such
+stretch in view is at least 2 times as long as the thickest line is thick
+(`GAPS_SHOWN_FROM`), every gap in view is shown; otherwise none is, and the image is as it
+was before gaps were shown at all. A gap whose stretch lies outside the frequency range or
+the dB range is not in view: it is not counted and gets no band. A figure is judged once,
+so the two plots of the Dual Y-Axis + Zoom style agree.
+
+In practice: QR 2010's standard plot shows its gaps, and so does STR 120's. In the
+Explorer's image QR 2010 shows them at the full view; a single missing point on a flat
+stretch of curve shows only when the frequency range is narrowed enough.
+
+**On the page.** The Explorer's plot is drawn by the page and can be zoomed, so there the
+band is always shown, at least 3 pixels wide, and the line across the gap is at half its
+brightness (`spa/src/components/ComparisonPlot.jsx`). A band is hidden while the dB range
+is zoomed away from the line across its gap. The gaps themselves are the engine's, from each
+finished curve's `gaps`. The Standard and Advanced tabs show the engine's own drawing,
+recolored for the dark page: the band and the six lighter line colors have entries in the
+page's color table (`spa/src/plot/themeSvg.js`) and dark values beside the others
+(`spa/src/components/PlotView.jsx`).
+
+The CSV is unchanged: a curve with no point at a frequency has a blank there.
+
+**Run time**, measured in Pyodide on QR 2010. Finishing the curves of one file: 5.6 ms
+before, 5.5 ms after when no curve has a gap, and 5.9 against 6.0 ms when four of its
+curves have gaps. The comparison image: no change when no gap is drawn, and 249 against
+266 ms when the gaps are drawn, because more is drawn.
 
 ### The standard plot's dB ranges
 
@@ -577,7 +648,8 @@ outside that, when crosstalk is drawn, or when harmonics are drawn with no respo
 
 `python3 tests/check_images.py compare` draws a fixed list of cases (the standard plot in its
 three styles with one and two sweeps, and the comparison image, on real recordings and on
-made-up curves that reach each branch of the drawing code) and compares each with a saved
+made-up curves that reach each branch of the drawing code; the QR 2010 and STR 120 cases
+are the ones with gaps drawn) and compares each with a saved
 copy: the PNG by the pixel, the SVG as text. `list` names the cases. The saved copies are not
 in the repository; `save` makes a set from a folder of recordings. An image depends on the
 matplotlib that draws it, so a set saved on one computer says nothing about another.

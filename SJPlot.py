@@ -64,7 +64,8 @@ Its curves are as analyzed: before smoothing and before normalizing.
 
 Two more shapes are a measurement with a little added. A finished measurement, from
 trim_smooth_normalize, has its curves trimmed, smoothed and normalized, plus "level" and
-"own_level". A comparison item, which draw_comparison takes, is a finished measurement plus
+"own_level"; each of its curves also carries "gaps", where it has no measured points (see
+gaps). A comparison item, which draw_comparison takes, is a finished measurement plus
 "color" and "show".
 """
 
@@ -1098,6 +1099,45 @@ def harmonics_for_band_above(rows, band, frequencies):
     return levels
 
 
+# For gaps: where each band starts, and how far apart its points are.
+BAND_FIRSTS = np.array([band["first"] for band in BANDS])
+BAND_STEPS = np.array([band["step"] for band in BANDS])
+
+
+def _place(frequency):
+    """One frequency's place among the frequencies of BANDS, counted from the first."""
+    before = 0
+    for band in BANDS:
+        if frequency <= band["last"]:
+            return before + (frequency - band["first"])/band["step"]
+        before += (band["last"] - band["first"])//band["step"] + 1
+    return float("nan")
+
+
+def gaps(frequencies):
+    """
+    Where a curve has no measured points.
+
+    A curve can have a point at every frequency of BANDS: every 5 Hz from 20 Hz, every 10 Hz
+    from 50 Hz, every 20 Hz from 100 Hz, every 100 Hz from 1 kHz. Between its first point and
+    its last, a frequency that no window landed on has no point. A gap is one such frequency,
+    or several in a row.
+
+    In:  one curve's frequencies, in order, as the analysis gives them.
+    Out: a list with one item per gap: [the last frequency measured before it, the first one
+         measured after it]. Empty for a curve with no gaps.
+    """
+    # The usual case, told from the two ends alone: as many points as there are frequencies
+    # of BANDS from the first to the last, so none is missing.
+    if len(frequencies) < 2 or _place(frequencies[-1]) - _place(frequencies[0]) == len(frequencies) - 1:
+        return []
+
+    # Otherwise: a gap follows every point whose next point is more than its band's step away.
+    f = np.asarray(frequencies, dtype=float)
+    steps = BAND_STEPS[np.maximum(np.searchsorted(BAND_FIRSTS, f[:-1], side="right") - 1, 0)]
+    return [[float(f[i]), float(f[i + 1])] for i in np.nonzero(np.diff(f) > steps)[0]]
+
+
 def analyze_sweep(sweep, Fs, file_settings=None, sample_rate=None):
     """
     Analyze one sweep into its four curves.
@@ -1408,7 +1448,8 @@ def trim_smooth_normalize(measurements, settings=None):
     In:  a list of measurements; settings - see SETTINGS_DEFAULTS.
     Out: a list in the same order: each measurement with its four curves finished, plus
          "level", the number that was subtracted, and "own_level", the number that would
-         have been subtracted had this measurement set its level by itself.
+         have been subtracted had this measurement set its level by itself. Each finished
+         curve also carries "gaps": where it has no measured points (see gaps).
     """
     settings = _plot_settings(settings, measurements)
     curves = [_trim_and_smooth(measurement, settings) for measurement in measurements]
@@ -1422,7 +1463,7 @@ def trim_smooth_normalize(measurements, settings=None):
         done["own_level"] = own_level
         for name in CURVE_NAMES:
             f, a = own[name]
-            done[name] = {"f": f, "db": [x - level for x in a] if len(a) > 0 else []}
+            done[name] = {"f": f, "db": [x - level for x in a] if len(a) > 0 else [], "gaps": gaps(f)}
         finished.append(done)
     return finished
 
@@ -1497,6 +1538,7 @@ def csv_text(finished):
 #   What every plot has    draw_normalize_marker, draw_sj_mark, draw_grid, set_frequency_axis,
 #                          label_frequency_axis, draw_title, draw_footer, draw_stamp
 #   Curves                 draw_curve_set: one curve set's curves onto the axes it is given
+#   Where points are missing   draw_gaps: the band and the lighter line where a curve has no points
 #   The standard plot      its dB ranges, each set here from the curves; single_plot,
 #                          dual_axis_plot and response_plot, the three kinds of plot;
 #                          draw_standard, which picks them by style
@@ -1683,6 +1725,94 @@ def draw_curve_set(curve_set, axes, colors, lines, order=CURVE_NAMES, labels=Non
     return drawn
 
 
+# --- Where points are missing ----------------------------------------------
+
+# Where a curve has no measured points (see gaps), a plot shows it: a band behind the plot,
+# and the line across the gap drawn lighter, in the curve's own color. It does so only when
+# a gap can be seen at the size the figure is drawn: the longest stretch of line drawn across
+# a gap in view is at least GAPS_SHOWN_FROM times as long as the thickest line is thick. The
+# stretch is measured along the line as drawn, so a gap where a curve is falling steeply
+# counts for its whole length, not only for its width. Then every gap in view is shown, in
+# every plot of the figure; otherwise none is, and the lines run straight across.
+GAPS_SHOWN_FROM = 2
+GAP_BAND_COLOR = '#e2e2e2'
+GAP_BAND_MIN_POINTS = 2.25      # a band is never narrower than this: 6 pixels of the saved image
+GAP_LINE_STRENGTH = 0.5         # the line across a gap keeps this much of its color; the rest is white
+
+
+def gap_line_color(color):
+    """The color of a line across a gap: the line's own, GAP_LINE_STRENGTH of it and the rest white."""
+    from matplotlib.colors import to_hex, to_rgb
+
+    return to_hex([1 - (1 - part)*GAP_LINE_STRENGTH for part in to_rgb(color)])
+
+
+def draw_gaps(plots):
+    """
+    Show where the curves of a figure have no measured points, if a gap can be seen (see
+    GAPS_SHOWN_FROM). Called when the frequency and dB ranges are final.
+
+    In:  plots - one item per plot of the figure: (the plot's first axes, its curves). The
+         bands go on those axes, under everything else. Its curves are a list of (the line
+         drawn, the axes it is on, the curve it was drawn from, how its line is drawn:
+         matplotlib's line arguments).
+    Out: nothing. When the gaps are shown, each line is broken at its gaps, the stretch
+         across each gap is drawn again lighter, and a measured point with a gap on each
+         side, which no line reaches, is drawn as a point as thick as the line.
+    """
+    # Each curve that has gaps, with the place of each gap's point before it, and the longest
+    # stretch drawn across a gap: from the point before it to the point after, in points on
+    # the image. Of a gap that reaches past the frequency range, only the share inside counts,
+    # and a gap whose stretch lies outside the frequency or the dB range is not in view at
+    # all: it is not counted and gets no band.
+    with_gaps, longest, thickest = [], 0, 0
+    for ax, curves in plots:
+        low, high = ax.get_xlim()
+        to_points = 72/ax.figure.dpi
+        for line, on, curve, how in curves:
+            thickest = max(thickest, line.get_linewidth())
+            found = gaps(curve["f"])
+            if not found:
+                continue
+            f, db = np.asarray(curve["f"], dtype=float), np.asarray(curve["db"], dtype=float)
+            starts = np.searchsorted(f, [gap[0] for gap in found])
+            before = on.transData.transform(np.column_stack([f[starts], db[starts]]))
+            after = on.transData.transform(np.column_stack([f[starts + 1], db[starts + 1]]))
+            inside = np.clip(np.log(np.minimum(f[starts + 1], high)/np.maximum(f[starts], low))/np.log(f[starts + 1]/f[starts]), 0, 1)
+            bottom, top = sorted(on.get_ylim())
+            in_view = ((inside > 0) & (np.maximum(db[starts], db[starts + 1]) >= bottom)
+                       & (np.minimum(db[starts], db[starts + 1]) <= top))
+            if in_view.any():
+                longest = max(longest, np.max((np.hypot(*(after - before).T)*to_points*inside)[in_view]))
+            with_gaps.append((ax, line, on, how, found, f, db, starts, in_view))
+
+    if not with_gaps or longest < GAPS_SHOWN_FROM*thickest:
+        return
+
+    for ax, line, on, how, found, f, db, starts, in_view in with_gaps:
+        low, high = ax.get_xlim()
+        half_least = GAP_BAND_MIN_POINTS/2/(ax.get_window_extent().width*72/ax.figure.dpi/np.log10(high/low))    # in decades
+        for first, last in np.asarray(found)[in_view]:
+            edges = np.log10([first, last])
+            if edges[1] - edges[0] < 2*half_least:
+                edges = edges.mean() + np.array([-half_least, half_least])
+            ax.axvspan(10**edges[0], 10**edges[1], color=GAP_BAND_COLOR, lw=0)
+
+        # The line, broken at each gap: a point with no level is put in after the point before it.
+        line.set_data(np.insert(f, starts + 1, np.sqrt(f[starts]*f[starts + 1])),
+                      np.insert(db, starts + 1, np.nan))
+
+        # The stretch across each gap, lighter, under the line.
+        across_f = np.column_stack([f[starts], f[starts + 1], f[starts + 1]]).ravel()
+        across_db = np.column_stack([db[starts], db[starts + 1], np.full(len(starts), np.nan)]).ravel()
+        on.plot(across_f, across_db, color=gap_line_color(line.get_color()), zorder=line.get_zorder() - 0.1, **how)
+
+        alone = starts[1:][starts[1:] == starts[:-1] + 1]      # a gap's point before it is the point after the gap before
+        if len(alone):
+            on.plot(f[alone], db[alone], linestyle='none', marker='o', markersize=line.get_linewidth(),
+                    markeredgewidth=0, color=line.get_color(), alpha=line.get_alpha(), zorder=line.get_zorder())
+
+
 # --- The standard plot -----------------------------------------------------
 
 # The first sweep is drawn in blues, the second in reds.
@@ -1700,6 +1830,12 @@ def draw_standard_curves(sweeps, axes):
     """Each sweep's curves onto the axes given for them. Out: one {curve name: line} per sweep."""
     return [draw_curve_set(sweep, axes, colors, STANDARD_LINES, STANDARD_ORDER, STANDARD_LABELS)
             for sweep, colors in zip(sweeps, STANDARD_COLORS)]
+
+
+def standard_lines(sweeps, drawn, axes):
+    """A standard plot's lines as draw_gaps takes them: (the line, its axes, its curve, how it is drawn)."""
+    return [(line, axes[name], sweep[name], STANDARD_LINES[name])
+            for sweep, lines in zip(sweeps, drawn) for name, line in lines.items()]
 
 
 def _two_color_handler():
@@ -1810,32 +1946,38 @@ def dual_axis_range(left, right, sweeps):
 
 
 def single_plot(ax, sweeps):
-    """A single plot: response, crosstalk and harmonics on one dB axis."""
-    drawn = draw_standard_curves(sweeps, dict.fromkeys(CURVE_NAMES, ax))
+    """A single plot: response, crosstalk and harmonics on one dB axis. Out: its lines (see standard_lines)."""
+    axes = dict.fromkeys(CURVE_NAMES, ax)
+    drawn = draw_standard_curves(sweeps, axes)
     draw_standard_legend(ax, drawn, STANDARD_ORDER if len(sweeps) == 1 else CURVE_NAMES)
     single_plot_range(ax, sweeps)
     ax.set_ylabel("Amplitude (dB)")
+    return standard_lines(sweeps, drawn, axes)
 
 
 def dual_axis_plot(left, sweeps):
     """
     A dual-axis plot: response and crosstalk on the left dB axis, harmonics on a second dB
-    axis at the right, with 0 dB at the same height on both.
+    axis at the right, with 0 dB at the same height on both. Out: its lines (see standard_lines).
     """
     right = right_axis(left)
-    drawn = draw_standard_curves(sweeps, {"response": left, "crosstalk": left, "h2": right, "h3": right})
+    axes = {"response": left, "crosstalk": left, "h2": right, "h3": right}
+    drawn = draw_standard_curves(sweeps, axes)
     draw_standard_legend(right, drawn, CURVE_NAMES)
     dual_axis_range(left, right, sweeps)
     left.set_ylabel("Amplitude (dB)")
     right.set_ylabel("Distortion (dB)")
+    return standard_lines(sweeps, drawn, axes)
 
 
 def response_plot(ax, sweeps):
-    """A plot of the response alone."""
-    drawn = draw_standard_curves(sweeps, {"response": ax})
+    """A plot of the response alone. Out: its lines (see standard_lines)."""
+    axes = {"response": ax}
+    drawn = draw_standard_curves(sweeps, axes)
     draw_standard_legend(ax, drawn, ("response",))
     response_range(ax, sweeps)
     ax.set_ylabel("Amplitude (dB)")
+    return standard_lines(sweeps, drawn, axes)
 
 
 def draw_plus_minus_boxes(ax, sweeps, settings):
@@ -1870,17 +2012,17 @@ def draw_standard(finished, settings=None, now=None, stamp=None):
 
     if style == "single":
         fig, plot = new_figure(1, (14,6))
-        single_plot(plot, sweeps)
+        lines = [single_plot(plot, sweeps)]
         plots = [plot]
     elif style == "dual_axis":
         fig, plot = new_figure(1, (14,6), sharex=True)
-        dual_axis_plot(plot, sweeps)
+        lines = [dual_axis_plot(plot, sweeps)]
         plots = [plot]
     elif style == "dual_axis_zoom":
         from matplotlib.gridspec import GridSpec
         fig, (upper, lower) = new_figure(2, (14,10), sharex=True)
-        dual_axis_plot(lower, sweeps)
-        response_plot(upper, sweeps)
+        lower_lines = dual_axis_plot(lower, sweeps)
+        lines = [response_plot(upper, sweeps), lower_lines]
         # The upper plot takes a third of the height.
         gs = GridSpec(2, 1, height_ratios=[1, 2])
         upper.set_position(gs[0].get_position(fig))
@@ -1902,6 +2044,8 @@ def draw_standard(finished, settings=None, now=None, stamp=None):
         if len(frequencies) > 0:
             set_frequency_axis(ax, np.min(frequencies), np.max(frequencies))
         label_frequency_axis(ax)
+    # Where a curve has no measured points: judged once for the figure, so its plots agree.
+    draw_gaps(list(zip(plots, lines)))
 
     draw_title(plots[0], settings)
     draw_footer(fig, plots[-1], settings)
@@ -2063,6 +2207,9 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
 
     settings["smoothing"] is not applied here (the curves come in finished). When it is
     neither the default nor none, its fraction is written beside the SJ mark: see smoothing_mark.
+
+    Where a curve has no measured points, that is shown when a gap can be seen at the
+    size it is drawn: see draw_gaps.
     """
     settings = _settings(settings, SETTINGS_DEFAULTS)
     view = settings["view"] or {}
@@ -2082,12 +2229,14 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
 
     handles, handle_labels = [], []
     frequencies, response_levels = [], []
+    lines = []      # every line drawn, with its axes and its curve, for draw_gaps
     for item, names, label in zip(items, shown, comparison_labels(items, settings)):
         color = MATPLOTLIB_DEFAULT_COLORS[int(item.get("color", 0)) % 10]
         drawn = draw_curve_set(item, {name: axes[name] for name in names},
                                dict.fromkeys(CURVE_NAMES, color), COMPARISON_LINES)
         for name in drawn:
             frequencies.extend((np.min(item[name]["f"]), np.max(item[name]["f"])))
+            lines.append((drawn[name], axes[name], item[name], COMPARISON_LINES[name]))
         if "response" in drawn:
             response_levels.extend((np.min(item["response"]["db"]), np.max(item["response"]["db"])))
         # One legend entry per curve set, on its first line drawn.
@@ -2137,6 +2286,7 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
     elif frequencies:
         set_frequency_axis(ax, min(frequencies), max(frequencies))
     label_frequency_axis(ax)
+    draw_gaps([(ax, lines)])
 
     draw_title(ax, settings)
 

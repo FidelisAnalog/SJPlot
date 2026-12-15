@@ -405,7 +405,7 @@ A window is dropped, from all four curves, when any of these holds:
 Only windows whose strongest line lies inside the band are used. The windows that landed on
 each frequency are averaged (`bin_and_average`): the mean of their magnitudes, then
 `20*log10` of that mean, then the band's offset taken off. A frequency no window landed on
-has no point.
+has no point. `gaps` lists where a curve has none, and the plots show it (Stage 6).
 
 ### 4.6 The harmonics at a band's first points
 
@@ -484,7 +484,9 @@ at the normalize frequency.
 | `reference` | The level of the measurement at index `reference`, for all |
 
 Each finished measurement carries `level`, what was subtracted, and `own_level`, what it
-would have set by itself.
+would have set by itself. Each finished curve carries `gaps`: where, between its first point
+and its last, it has no measured points, as `[the last frequency measured before, the first
+one measured after]` (`gaps`).
 
 ### 5.4 The +/- dB figures: `plus_minus_db`
 
@@ -505,6 +507,10 @@ numbers.
   three styles, as a PNG at 192 dpi and as an SVG.
 - **The comparison** (`draw_comparison`, `comparison_plot`): any number of curve sets on one
   plot, each in one color.
+- **Where points are missing** (`draw_gaps`), on both kinds of plot: a band behind the plot
+  over each gap, and the line across it drawn lighter in the curve's own color. It is drawn
+  once the longest stretch of line across a gap in view is at least 2 times as long on the
+  image as the thickest line is thick.
 
 How the plots are laid out, and how their dB ranges are set from the curves, is in ENGINE.md.
 
