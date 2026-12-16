@@ -36,3 +36,4 @@ export const RIAA_MODES = [
 export const CONTRIBUTE_URL = 'https://www.audiosciencereview.com/forum/index.php?threads/introducing-the-phono-cartridge-measurement-library.46108/post-1643772';
 export const HELP_URL = 'https://www.audiosciencereview.com/forum/index.php?threads/phono-cartridge-response-measurement-script.41148/post-1453821';
 export const REPO_URL = 'https://github.com/FidelisAnalog/SJPlot';
+export const MANUAL_URL = `${REPO_URL}/blob/main/MANUAL.md`;
