@@ -25,31 +25,9 @@ Earlier versions, up to 18.7.0, were a Python script run from the command line w
 
 ## Using the page
 
-The page has three tabs.
+The [manual](MANUAL.md) explains the page: the recording it needs, the three tabs, how to read the plot, and what to do when something goes wrong.
 
-**Standard** is the simple one. Choose a WAV file, the test record it was made from, and whether it was recorded with or without RIAA equalization. Pick a plot style, fill in the title, equipment and author lines if you want them on the plot, and press **Analyze Audio**. The plot is normalized at 1 kHz and runs to the record's own end frequency.
-
-**Advanced** adds a second file (for a left and a right sweep recorded separately) and the settings Standard chooses for you: the RIAA mode and whether it is inverted, the frequency set to 0 dB, relative or absolute normalization, and the start and end frequency of the plot.
-
-**Explorer** is for comparing. Add as many files as you like; each is analyzed as it is added. Choose which curves of which files to show, how much smoothing to apply, and how the curves are leveled against each other (relative, absolute, or against one curve you pick as the reference). Download what is on screen as an image or as CSV.
-
-Drag a file's card by the strip on its left to move it. The order of the cards is the order of the legend and of the CSV's columns. The **All files** card sets the curves of every linked file at once; the arrow on its left moves it above or below the files.
-
-**Send to Explorer**, under a Standard or Advanced plot, puts that plot's recording in the Explorer and shows the Explorer. The recording arrives as it was analyzed, so nothing is analyzed again, and it is treated like any file added there: the Explorer's own smoothing, leveling and end frequency apply, not the plot's. Two files in Advanced arrive as two. While a plot is in the Explorer, the button under it is off.
-
-**Where points are missing.** A curve has a point every 5, 10, 20 or 100 Hz, depending on the frequency. Where a sweep sinks into noise, usually at the very top of a 50 kHz record, some of those points cannot be measured. Every plot marks such a stretch: a faint band behind the plot, and the line across the gap drawn weaker, in the curve's own color. A line at full strength through a band has its points; the weaker one is the curve they are missing from. On the Explorer's plot the band is there at any zoom. On an image (the Standard and Advanced plots, and the Explorer's download) the marks are drawn once a gap is large enough on the image to be seen. In a CSV, a missing point is a blank.
-
-### The recording
-- A WAV file, mono or stereo.
-- Either the whole band of sweeps in one take, with a little lead-in and lead-out, or a single sweep already cut out.
-- A file below 96 kHz is resampled to 96 kHz. A file at 176.4 or 192 kHz is analyzed at its own rate, with RIAA processing and a record's own filter when they are asked for. A file at any other rate above 96 kHz can only be analyzed without them.
-- A file holds nothing above half its sample rate, so a sweep is plotted to 350 Hz below that and no further. A record that sweeps to 50 kHz is plotted to about 47.6 kHz from a 96 kHz file, and to the end of its sweep from a 176.4 or 192 kHz file.
-
-### Linking to a file
-A link of the form `https://myhi.fi/tools/sjplot?file=<address of a WAV file>` opens the page with that file loaded as the first file. The file has to be somewhere a browser is allowed to fetch it from. Dropbox share links work.
-
-### Help
-The [SJPlot thread at AudioScienceReview](https://www.audiosciencereview.com/forum/index.php?threads/phono-cartridge-response-measurement-script.41148/post-1453821) is the place to ask.
+For help, ask in the [SJPlot thread at AudioScienceReview](https://www.audiosciencereview.com/forum/index.php?threads/phono-cartridge-response-measurement-script.41148/post-1453821).
 
 ## Supported Test Records
 

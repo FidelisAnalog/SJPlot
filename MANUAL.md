@@ -92,7 +92,7 @@ Standard sets the response to 0 dB at 1 kHz. If a file has more than two sweeps,
 1. **Copy** the plot, to paste somewhere else.
 2. **Download** the plot as an image.
 3. **Download Plot CSV:** the curves as numbers. Two sweeps give two files, `_L` and `_R`.
-4. **Send to Explorer:** puts this recording in the [Explorer](#explorer), without analyzing it again.
+4. **Send to Explorer:** puts this recording in the [Explorer](#explorer), without analyzing it again. The Explorer's own settings apply there, not this plot's. The button is off while the recording is in the Explorer.
 
 The copied and downloaded images have a white background.
 
@@ -122,7 +122,7 @@ Crosstalk and the harmonics are measured from the same 0 dB as the response, not
 
 ![The top of a sweep, where some points could not be measured](images/manual/unmeasured.png)
 
-Where a sweep sinks into noise, usually at the very top of a 50 kHz record, some points cannot be measured. The plot is shaded there, and the line across the gap is drawn weaker. It only joins the points on either side. A full-strength line through the shading was measured. In a CSV, these points are blank.
+Where a sweep sinks into noise, usually at the very top of a 50 kHz record, some points cannot be measured. (A curve has a point every 5 Hz in the low bass, widening to every 100 Hz from 1 kHz up.) The plot is shaded there, and the line across the gap is drawn weaker. It only joins the points on either side. A full-strength line through the shading was measured. In a CSV, these points are blank.
 
 On an image, a gap too small to see is not marked. The Explorer's own plot always marks it.
 
