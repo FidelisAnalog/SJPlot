@@ -173,8 +173,8 @@ The Explorer compares recordings. Add as many as you like, and choose which curv
 
 ![The Explorer's files and curves, numbered](images/manual/explorer-files.png)
 
-1. **Test Record** and
-2. **Recording Type** apply to the files you add next, so set them first. Changing them does nothing to files already added. **Custom** lets you set the RIAA mode and inverse yourself, as in Advanced.
+1. **Test Record:** the record the files you add next were made from. Set it before you add them. Changing it does nothing to files already added.
+2. **Recording Type:** [with or without RIAA](#with-or-without-riaa), also for the files you add next. **Custom** lets you set the RIAA mode and inverse yourself, as in Advanced.
 3. **Add files:** drop one or more WAV files here, or click to choose them.
 4. **Move:** drag this strip to reorder the files. The legend and the CSV follow the same order. On a touch screen, hold it for a moment first.
 5. **Name:** click to change it. It starts as the part of the file name that sets it apart from the others.

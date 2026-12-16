@@ -28,9 +28,12 @@ jobs:
       build: |
         npm ci
         npm run build
+        node ../tools/manual/site_page.mjs
       files: |
         spa/dist/embed/sjplot.js => assets/tools/sjplot/sjplot.js
         SJPlot.py => assets/tools/sjplot/python/SJPlot.py
+        spa/dist/site/manual.md => assets/tools/sjplot/manual.md
+        images/manual/ => assets/tools/sjplot/manual/
       merge: manual
     secrets:
       app_private_key: ${{ secrets.PUBLISH_APP_PRIVATE_KEY }}
