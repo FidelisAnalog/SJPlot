@@ -24,7 +24,8 @@ const ONLY_WAV = 'Only WAV files are supported.\n\nFor measurement accuracy, thi
 /**
  * Fetch a WAV file from an address.
  * @param {string} originalUrl
- * @returns {Promise<{name: string, bytes: Uint8Array}>} Rejects with an Error whose message is ready to show.
+ * @returns {Promise<{name: string, bytes: Uint8Array}>} Rejects with an Error whose message is ready to show,
+ *          and whose kind is for usage tracking: not_https, http_error, not_wav or blocked_or_network.
  */
 export async function fetchWavFromUrl(originalUrl) {
   let fileUrl = originalUrl;
@@ -40,7 +41,7 @@ export async function fetchWavFromUrl(originalUrl) {
 
     const response = await fetch(fileUrl);
     if (!response.ok) {
-      throw new Error(`Failed to fetch file: ${response.status} ${response.statusText}`);
+      throw Object.assign(new Error(`Failed to fetch file: ${response.status} ${response.statusText}`), { kind: 'http_error' });
     }
 
     // The name comes from the response header, or from the address.
@@ -53,19 +54,21 @@ export async function fetchWavFromUrl(originalUrl) {
       const last = new URL(fileUrl).pathname.split('/').pop();
       if (last && last.includes('.')) name = last;
     }
-    if (!name.toLowerCase().endsWith('.wav')) throw new Error(ONLY_WAV);
+    if (!name.toLowerCase().endsWith('.wav')) throw Object.assign(new Error(ONLY_WAV), { kind: 'not_wav' });
 
     return { name, bytes: new Uint8Array(await response.arrayBuffer()) };
   } catch (error) {
     let message = error.message;
+    let kind = error.kind ?? 'blocked_or_network'; // the browser does not say which of the two it was
     let details = 'Please check the URL and try again, or upload a file directly.';
     if (originalUrl.startsWith('http://')) {
       message = 'HTTP URLs are not supported';
+      kind = 'not_https';
       details = 'For security reasons, only HTTPS URLs can be loaded. Please use an HTTPS URL or upload the file directly.';
     } else if (/Failed to fetch|NetworkError|CORS|Load failed/.test(error.message)) {
       message = 'Unable to load file from URL';
       details = 'This could be due to:\n\n• Cross-origin restrictions (CORS) - server must allow requests\n• Invalid or expired HTTPS certificate\n• Network connectivity issues\n• File not found or moved\n\nFor Dropbox: Links are automatically converted to dl.dropboxusercontent.com\nFor Google Drive: May not work due to CORS restrictions\n\nOtherwise, please upload the file directly.';
     }
-    throw new Error(`Failed to load file from URL:\n\n${message}\n\n${details}`);
+    throw Object.assign(new Error(`Failed to load file from URL:\n\n${message}\n\n${details}`), { kind });
   }
 }

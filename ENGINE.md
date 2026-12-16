@@ -190,7 +190,7 @@ the date and time for the stamp in the plot's corner (the current time if not gi
 ```python
 items = SJPlot.trim_smooth_normalize(measurements_a + measurements_b, {"normalize_mode": "same_point"})
 for number, item in enumerate(items):
-    item["color"] = number                     # matplotlib's default color of that number
+    item["color"] = number                     # the color of that number in COMPARISON_COLORS
     item["show"] = ["response"]                # any of response, crosstalk, h2, h3
 png = SJPlot.comparison_plot(items, {"plot_info": "A against B"})["png"]
 ```
@@ -202,7 +202,7 @@ both channels of one recording are in the list, "L" or "R" is added to the label
 entry per curve set, on the first of its curves that is drawn, so a set shown without its
 response reads `label xtalk`, `label 2h` or `label 3h`.
 
-`"color"` left out is 0, and the eleventh color repeats the first. `"show"` left out is the
+`"color"` left out is 0, and the twenty-first color repeats the first. `"show"` left out is the
 response alone. A curve with no points is not drawn.
 
 The legend is under the plot, below the axis label, and lists the curve sets in the order

@@ -9,7 +9,7 @@
  * they would have done are analyzed on the page's own Python, one after another, as before.
  */
 import AnalysisWorker from './analysisWorker.js?worker&inline';
-import { PythonError, analyzeFile, engineUrl } from './pyBridge.js';
+import { PythonError, engineUrl, timedAnalysis } from './pyBridge.js';
 
 /** How many files are analyzed at once. */
 const POOL_SIZE = 2;
@@ -36,13 +36,16 @@ function assign() {
   }
 }
 
+/** The error for a file the browser could not read. */
+const unreadable = (message) => Object.assign(new Error(message), { kind: 'unreadable' });
+
 /** Analyze a job's file on the page's own Python, after any the page is already doing. */
 function analyzeOnPage(job) {
   const run = async () => {
     job.onStage('reading');
-    const bytes = new Uint8Array(await job.file.arrayBuffer());
+    const bytes = new Uint8Array(await job.file.arrayBuffer().catch((error) => { throw unreadable(error.message); }));
     job.onStage('analyzing');
-    return analyzeFile(bytes, job.settings);
+    return timedAnalysis(bytes, job.settings);
   };
   const result = onPage.then(run);
   onPage = result.catch(() => {});
@@ -77,9 +80,9 @@ function addWorker() {
     if (data.stage) { job.onStage(data.stage); return; }
     member.job = null;
     const answer = data.failed ? null : JSON.parse(data.json);
-    if (!answer) job.reject(new Error(data.failed));
-    else if (answer.error) job.reject(new PythonError(answer.error.message, answer.error.traceback));
-    else job.resolve(answer.ok);
+    if (!answer) job.reject(unreadable(data.failed));
+    else if (answer.error) job.reject(Object.assign(new PythonError(answer.error.message, answer.error.traceback), { ms: data.ms }));
+    else job.resolve({ results: answer.ok, ms: data.ms });
     assign();
   };
   worker.onerror = (event) => drop(member, event.message || 'error');
@@ -108,7 +111,9 @@ export function workersInUse() {
  * @param {File} file The WAV file.
  * @param {object} fileSettings That file's settings (see FILE_DEFAULTS in SJPlot.py).
  * @param {(stage: 'reading' | 'analyzing') => void} [onStage] Called as the file's work moves on.
- * @returns {Promise<object[]>} One or two measurements. Rejects with a PythonError if the engine refuses the file.
+ *        If its worker stops, the file is started again on the page, and this is called again.
+ * @returns {Promise<{results: object[], ms: number}>} One or two measurements, and how long the engine's work
+ *        took. Rejects with a PythonError if the engine refuses the file; that has ms on it too.
  */
 export function analyzeInPool(file, fileSettings, onStage = () => {}) {
   startAnalysisPool();

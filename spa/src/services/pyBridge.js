@@ -49,13 +49,15 @@ function alive() {
 
 /** Tell the page, then let the browser repaint before Python carries on. */
 let lastWall = 0;
+let repainting = 0; // all the time spent letting the browser repaint, in ms: see timedAnalysis
 function status(message) {
   const now = performance.now();
   const text = String(message);
   console.log(`[sjplot] ${text} (+${(now - lastWall).toFixed(0)} ms)`);
   lastWall = now;
   statusListener?.(text);
-  return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+    .then(() => { repainting += performance.now() - now; });
 }
 
 // A few lines of Python between the page and the engine. The order of the steps for a file is
@@ -231,6 +233,25 @@ async function call(name, ...args) {
  */
 export function analyzeFile(bytes, fileSettings) {
   return call('_sj_analyze_file', bytes, JSON.stringify(fileSettings));
+}
+
+/**
+ * Analyze one file, and time the engine's work on it: not the repainting between its steps, and
+ * not Python's loading, should it have to be loaded again. So it compares with a time from one
+ * of the Explorer's workers, which does neither.
+ * @returns {Promise<{results: object[], ms: number}>} An error it rejects with has ms on it too.
+ */
+export async function timedAnalysis(bytes, fileSettings) {
+  let started = performance.now() - repainting;
+  const ms = () => Math.round(performance.now() - repainting - started);
+  try {
+    await ensureReady();
+    started = performance.now() - repainting;
+    const results = await analyzeFile(bytes, fileSettings);
+    return { results, ms: ms() };
+  } catch (error) {
+    throw Object.assign(error, { ms: ms() });
+  }
 }
 
 /**

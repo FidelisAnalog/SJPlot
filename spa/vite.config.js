@@ -16,7 +16,11 @@ import react from '@vitejs/plugin-react';
 const here = dirname(fileURLToPath(import.meta.url));
 const OUT = 'dist/embed';
 const ENGINE = resolve(here, '../SJPlot.py');
-const engineTag = createHash('sha256').update(readFileSync(ENGINE)).digest('hex').slice(0, 12);
+const engineSource = readFileSync(ENGINE);
+const engineTag = createHash('sha256').update(engineSource).digest('hex').slice(0, 12);
+// SJPlot's version, as the engine states it. The page sends it with its usage events.
+const version = /^__version__ = "([^"]+)"/m.exec(engineSource.toString('utf8'))?.[1];
+if (!version) throw new Error('No __version__ was found in SJPlot.py.');
 
 function copyEngine() {
   return {
@@ -36,6 +40,7 @@ export default defineConfig({
   define: {
     'process.env.NODE_ENV': JSON.stringify('production'),
     __ENGINE_TAG__: JSON.stringify(engineTag),
+    __SJPLOT_VERSION__: JSON.stringify(version),
   },
   build: {
     outDir: OUT,

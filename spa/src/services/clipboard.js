@@ -1,12 +1,15 @@
-/** Copy an image to the clipboard. `blob` may be a Promise: Safari needs the ClipboardItem made at once. */
+/**
+ * Copy an image to the clipboard. `blob` may be a Promise: Safari needs the ClipboardItem made at once.
+ * The kind on an error it rejects with is for usage tracking.
+ */
 export async function copyImage(blob) {
   if (!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem === 'undefined') {
-    throw new Error('Clipboard API not supported in this browser. Try using the download button instead.');
+    throw Object.assign(new Error('Clipboard API not supported in this browser. Try using the download button instead.'), { kind: 'copy_not_supported' });
   }
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': Promise.resolve(blob) })]);
   } catch {
-    throw new Error('Failed to copy image to clipboard. Try the download button instead.');
+    throw Object.assign(new Error('Failed to copy image to clipboard. Try the download button instead.'), { kind: 'copy_failed' });
   }
 }
 

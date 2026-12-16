@@ -10,7 +10,7 @@ import {
   loadTabSettings, saveTabSettings, loadAuthor, saveAuthor,
 } from './services/savedSettings.js';
 import { fileUrlFromAddress, clearFileFromAddress, fetchWavFromUrl } from './services/remoteFile.js';
-import { loadErrorKind, track } from './services/analytics.js';
+import { errorKind, loadErrorKind, track } from './services/analytics.js';
 
 const STATUS_COLORS = { ok: 'success.main', error: 'error.main' };
 const TABS = ['standard', 'advanced', 'explorer'];
@@ -80,7 +80,10 @@ export default function App() {
     fetchWavFromUrl(fileUrl).then((file) => {
       setLink({ note: '', file, error: '' });
       clearFileFromAddress();
-    }).catch((e) => setLink({ note: '', file: null, error: e.message }));
+    }).catch((e) => {
+      setLink({ note: '', file: null, error: e.message });
+      track('link_error', { error_kind: errorKind(e) });
+    });
   }, []);
 
   /**

@@ -124,12 +124,13 @@ function rangesToDraw(unzoomed, zoom) {
  *
  * The zoom belongs to the user. Once they zoom, nothing else moves it: not a redraw, not new
  * curves, not a download. It goes back only when they reset it, by double-clicking the plot or
- * with the "Reset zoom" button on the plot.
+ * with the "Reset zoom" button on the plot, or when the last file is removed (anyFiles is
+ * false): the next files start unzoomed.
  *
  * With nothing to draw the plot stays as it was, without its curves: the same size, axes and
  * ranges, and emptyNote in the middle.
  *
- * @param {{ shown: object[], emptyNote: string, normalize: number, normalizeMode: string, active: boolean,
+ * @param {{ shown: object[], anyFiles: boolean, emptyNote: string, normalize: number, normalizeMode: string, active: boolean,
  *           zoomRef: { current: (() => object|null)|null } }} props
  *        zoomRef.current is set to a function giving the region on screen, for the image download:
  *        { x: [low Hz, high Hz], y: [low dB, high dB], y2: [low dB, high dB] }. The dB ranges are
@@ -137,7 +138,7 @@ function rangesToDraw(unzoomed, zoom) {
  *        x is given only when the frequency range is zoomed; otherwise the image keeps its own
  *        margin either side of the curves.
  */
-export default function ComparisonPlot({ shown, emptyNote, normalize, normalizeMode, active, zoomRef }) {
+export default function ComparisonPlot({ shown, anyFiles, emptyNote, normalize, normalizeMode, active, zoomRef }) {
   const divRef = useRef(null);
   const zoom = useRef({});          // the ranges the user has zoomed to; empty when not zoomed
   const unzoomed = useRef(null);    // the unzoomed ranges for what is drawn now
@@ -198,6 +199,7 @@ export default function ComparisonPlot({ shown, emptyNote, normalize, normalizeM
   useEffect(() => {
     const div = divRef.current;
     if (!div) return undefined;
+    if (!anyFiles) { zoom.current = {}; held.current = null; }
 
     const kinds = shown.flatMap((entry) => shownCurves(entry).map((curve) => curve.name));
     const anyResponse = kinds.includes('response');
@@ -390,7 +392,7 @@ export default function ComparisonPlot({ shown, emptyNote, normalize, normalizeM
       };
     }
     return undefined;
-  }, [shown, emptyNote, normalize, normalizeMode, theme, zoomRef, resetZoom, fitHeight, showBandsInView]);
+  }, [shown, anyFiles, emptyNote, normalize, normalizeMode, theme, zoomRef, resetZoom, fitHeight, showBandsInView]);
 
   // The plot is laid out while its tab may be hidden; fit it when the tab is shown.
   useEffect(() => {

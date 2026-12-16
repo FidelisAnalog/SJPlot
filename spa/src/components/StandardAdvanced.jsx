@@ -7,8 +7,10 @@ import StandardForm from './StandardForm.jsx';
 import AdvancedForm from './AdvancedForm.jsx';
 import PlotView from './PlotView.jsx';
 import { DEFAULT_PLOT_INFO, engineRecordingType } from '../config/testRecords.js';
-import { analyzeFile, drawStandardPlot } from '../services/pyBridge.js';
-import { errorKind, newRunId, track } from '../services/analytics.js';
+import { drawStandardPlot, timedAnalysis } from '../services/pyBridge.js';
+import {
+  hzWords, newRunId, normModeWords, outcomeOf, plotStyleWords, recordingTypeWords, riaaByHandWords, sampleRateWords, track, wavSampleRate,
+} from '../services/analytics.js';
 
 const ONLY_WAV = 'Only WAV files are supported.\n\nFor measurement accuracy, this tool requires uncompressed WAV audio files.';
 
@@ -68,6 +70,17 @@ function advancedRequest(s, file0, file1) {
   };
 }
 
+/** For usage tracking: what the user had set on the tab. Standard has no frequency boxes and no RIAA settings. */
+const setOnTab = (mode, s) => ({
+  tab: mode, test_record: s.testRecord,
+  ...(mode === 'standard' ? {
+    riaa_choice: recordingTypeWords(s.recordingType), plot_style: plotStyleWords(s.plotStyle),
+  } : {
+    riaa_choice: riaaByHandWords(s.riaaMode, s.riaaInverse), plot_style: plotStyleWords(s.plotStyle),
+    norm_mode: normModeWords(s.normMode), normalize_hz: hzWords(s.normalize), start_hz: hzWords(s.startF), end_hz: hzWords(s.endF),
+  }),
+});
+
 /**
  * The Standard tab, or the Advanced tab: there is one of these for each. Each keeps its own
  * files, its own settings, its own plot and its own error message. Only the author is shared.
@@ -85,7 +98,7 @@ export default function StandardAdvanced({ mode, active, settings, onSettings, s
   const [file1, setFile1] = useState(null);
   const linkNote = link.note;
   const [plot, setPlot] = useState(null);
-  const [plotRun, setPlotRun] = useState(null); // what the plot's run was, for usage tracking
+  const [plotRun, setPlotRun] = useState(null); // the plot's run: its ID, and what was set for it
   const [plotFiles, setPlotFiles] = useState(null); // the plot's measurements, file by file, for "Send to Explorer"
   const [error, setError] = useState(null); // { message, traceback }
 
@@ -95,13 +108,17 @@ export default function StandardAdvanced({ mode, active, settings, onSettings, s
     setError(null);
     if (!chosen.name.toLowerCase().endsWith('.wav')) {
       setError({ message: ONLY_WAV });
+      track('file_refused', { tab: mode, error_kind: 'not_wav' });
       return;
     }
     chosen.arrayBuffer().then((buffer) => {
       const file = { name: chosen.name, bytes: new Uint8Array(buffer) };
       if (index === 0) setFile0(file); else setFile1(file);
-    }).catch((e) => setError({ message: `Could not read the file: ${e?.message || e}` }));
-  }, []);
+    }).catch((e) => {
+      setError({ message: `Could not read the file: ${e?.message || e}` });
+      track('file_refused', { tab: mode, error_kind: 'unreadable' });
+    });
+  }, [mode]);
 
   // A file named in the address arrives here once it has been fetched (see App.jsx).
   useEffect(() => { if (link.file) setFile0(link.file); }, [link.file]);
@@ -118,42 +135,37 @@ export default function StandardAdvanced({ mode, active, settings, onSettings, s
     const request = mode === 'standard' ? standardRequest(settings, file0) : advancedRequest(settings, file0, file1);
     const started = performance.now();
     // Usage tracking: everything about the run, on one event when it starts and one when it ends.
-    const run = {
-      run_id: newRunId(), mode, test_record: settings.testRecord,
-      // Advanced sets the RIAA filters by hand, so it has no recording type of the records table's.
-      recording_type: mode === 'standard' ? engineRecordingType(settings.recordingType) : 'custom',
-      plot_style: settings.plotStyle,
-      file_source: link.file && file0 === link.file ? 'link' : 'upload',
-      file_count: request.files.length,
-      norm_mode: mode === 'advanced' && settings.normMode === 'absolute' ? 'absolute' : 'relative',
-      start_f: request.settings.start_f, end_f: request.settings.end_f,
-    };
-    const duration = () => Math.round(performance.now() - started);
-    track('analysis_start', run);
+    const run = { run_id: newRunId(), ...setOnTab(mode, settings) };
+    const files = { file_source: link.file && file0 === link.file ? 'link' : 'upload', file_count: request.files.length };
+    let analysisMs = 0;
+    const finished = (failure) => track('run_finish', {
+      ...run, ...files, ...outcomeOf(failure), analysis_ms: analysisMs,
+      sample_rate: sampleRateWords(request.files.map((file) => wavSampleRate(file.bytes))),
+    });
+    track('run_start', { ...run, ...files });
     status.begin();
     try {
       const measured = [];
       for (const file of request.files) {
-        measured.push({ name: file.settings.name, results: await analyzeFile(file.bytes, file.settings) });
+        const { results, ms } = await timedAnalysis(file.bytes, file.settings).catch((e) => { analysisMs += e.ms; throw e; });
+        analysisMs += ms;
+        measured.push({ name: file.settings.name, results });
       }
       const results = measured.flatMap((file) => file.results);
-      setPlot(await drawStandardPlot(results, request.settings));
+      setPlot(await drawStandardPlot(results, request.settings).catch((e) => { throw Object.assign(e, { kind: 'draw_error' }); }));
       setPlotRun(run);
       setPlotFiles(measured);
       status.done(`Analysis complete (${((performance.now() - started) / 1000).toFixed(1)} s)`);
-      track('analysis_finish', { ...run, outcome: 'ok', duration_ms: duration(), sample_rate: results[0]?.sample_rate });
+      finished();
     } catch (e) {
       status.failed('Analysis failed');
       setError({ message: String(e?.message || e), traceback: e?.traceback || '' });
-      track('analysis_finish', { ...run, outcome: 'error', error_kind: errorKind(e), duration_ms: duration() });
+      finished(e);
     }
   }, [mode, settings, file0, file1, status, link.file]);
 
-  // The plot was copied, downloaded or sent to the Explorer, or its CSV was downloaded.
-  const plotUsed = (event) => plotRun && track(event, {
-    run_id: plotRun.run_id, mode: plotRun.mode, plot_style: plotRun.plot_style,
-    test_record: plotRun.test_record, recording_type: plotRun.recording_type,
-  });
+  // The plot was copied, downloaded or sent to the Explorer, or its CSV was downloaded; or that failed.
+  const plotUsed = (event, failure) => plotRun && track(event, { ...plotRun, ...outcomeOf(failure) });
 
   // "Send to Explorer": the measurements go as they are, so nothing is analyzed again.
   // The button is off while this plot is in the Explorer.

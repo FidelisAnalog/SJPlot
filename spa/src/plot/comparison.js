@@ -3,9 +3,30 @@
  * what they are called, and how they are drawn.
  */
 
-/** matplotlib's ten default colors, in matplotlib's order. An eleventh curve set repeats the first. */
-export const COLORS = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf'];
-export const colorOf = (number) => COLORS[number % COLORS.length];
+/**
+ * matplotlib's "tab20": its ten default colors first, in its order, then the pale version of each.
+ * The same list as COMPARISON_COLORS in SJPlot.py, so the plot and the image match.
+ */
+export const COLORS = [
+  '#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf',
+  '#aec7e8', '#ffbb78', '#98df8a', '#ff9896', '#c5b0d5', '#c49c94', '#f7b6d2', '#c7c7c7', '#dbdb8d', '#9edae5',
+];
+export const colorOf = (number) => COLORS[number];
+
+/**
+ * The color numbers for new curve sets: each takes the first color not in use or, when all
+ * are in use, the first of those used least.
+ * @param {number[]} used The color numbers of the curve sets already there.
+ * @param {number} count How many new curve sets there are.
+ */
+export function freeColors(used, count) {
+  const uses = COLORS.map((_, number) => used.filter((own) => own === number).length);
+  return Array.from({ length: count }, () => {
+    const number = uses.indexOf(Math.min(...uses));
+    uses[number] += 1;
+    return number;
+  });
+}
 
 /**
  * label:  the button on a file row.

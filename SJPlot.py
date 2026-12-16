@@ -80,7 +80,7 @@ import json
 import io
 
 
-__version__ = "19.1.1"
+__version__ = "19.1.2"
 
 
 logger = logging.getLogger(__name__)
@@ -2078,8 +2078,11 @@ def draw_standard(finished, settings=None, now=None, stamp=None):
 
 # --- The comparison --------------------------------------------------------
 
-MATPLOTLIB_DEFAULT_COLORS = ('#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd',
-                              '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf')
+# matplotlib's "tab20": its ten default colors first, in its order, then the pale version of each.
+COMPARISON_COLORS = ('#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd',
+                     '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf',
+                     '#aec7e8', '#ffbb78', '#98df8a', '#ff9896', '#c5b0d5',
+                     '#c49c94', '#f7b6d2', '#c7c7c7', '#dbdb8d', '#9edae5')
 
 # In a comparison every curve of a set has the set's color, and the kind of curve shows in its line.
 COMPARISON_LINES = {"response": {}, "crosstalk": {"linestyle": CROSSTALK_DASHES},
@@ -2214,8 +2217,8 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
     Draw a comparison of several curve sets on one plot.
 
     In:  items - a list of finished results (from trim_smooth_normalize), each with two more keys:
-             "color": a number; the set is drawn in matplotlib's default color of
-                       that number (the eleventh repeats the first),
+             "color": a number; the set is drawn in the color of that number in
+                       COMPARISON_COLORS (the twenty-first repeats the first),
              "show":   which of its curves to draw, from "response", "crosstalk",
                        "h2", "h3".
          settings - see SETTINGS_DEFAULTS. now, stamp - as draw_standard.
@@ -2254,7 +2257,7 @@ def draw_comparison(items, settings=None, now=None, stamp=None):
     frequencies, response_levels = [], []
     lines = []      # every line drawn, with its axes and its curve, for draw_gaps
     for item, names, label in zip(items, shown, comparison_labels(items, settings)):
-        color = MATPLOTLIB_DEFAULT_COLORS[int(item.get("color", 0)) % 10]
+        color = COMPARISON_COLORS[int(item.get("color", 0)) % len(COMPARISON_COLORS)]
         drawn = draw_curve_set(item, {name: axes[name] for name in names},
                                dict.fromkeys(CURVE_NAMES, color), COMPARISON_LINES)
         for name in drawn:

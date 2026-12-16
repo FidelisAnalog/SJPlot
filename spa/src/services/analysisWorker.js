@@ -8,7 +8,8 @@
  * From the worker: { ready: true }                 Python and the engine are loaded
  *                  { lost: message }               this worker cannot be used (any more)
  *                  { job, stage: 'analyzing' }     the file is read, the engine has it
- *                  { job, json }                   the engine's answer, as the page's own Python gives it
+ *                  { job, json, ms }               the engine's answer, as the page's own Python gives it,
+ *                                                  and how long its work on the file took
  *                  { job, failed: message }        the file could not be read
  */
 import { ENGINE_GLUE, ENGINE_PATH, PYODIDE_BASE } from './engineGlue.js';
@@ -47,7 +48,9 @@ async function analyze({ job, file, settings }) {
   self.postMessage({ job, stage: 'analyzing' });
   const fn = pyodide.globals.get('_sj_analyze_file');
   try {
-    self.postMessage({ job, json: fn(bytes, JSON.stringify(settings)) });
+    const started = performance.now();
+    const json = fn(bytes, JSON.stringify(settings));
+    self.postMessage({ job, json, ms: Math.round(performance.now() - started) });
   } finally {
     fn.destroy();
   }

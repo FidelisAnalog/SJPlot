@@ -14,13 +14,15 @@ import {
   DEFAULT_EQUIP_INFO, RECORDING_TYPES, RIAA_MODES, engineRecordingType, knownRecord,
 } from '../config/testRecords.js';
 import {
-  CURVES, DEFAULT_SMOOTHING, SMOOTHING_CHOICES, baseName, colorOf, comparisonCsv, levelsFromShown, namesByWhatDiffers, shownCurves, shownSets,
+  CURVES, DEFAULT_SMOOTHING, SMOOTHING_CHOICES, baseName, colorOf, comparisonCsv, freeColors, levelsFromShown, namesByWhatDiffers, shownCurves, shownSets,
   smoothingMark,
   titleByWhatIsShared,
 } from '../plot/comparison.js';
 import { bandFrequencies, drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
 import { analyzeInPool, startAnalysisPool, workersInUse } from '../services/analysisPool.js';
-import { NORM_MODE_NAMES, newRunId, track } from '../services/analytics.js';
+import {
+  HEADER_BYTES, hzWords, newRunId, normModeWords, outcomeOf, recordingTypeWords, riaaByHandWords, sampleRateWords, track, wavSampleRate,
+} from '../services/analytics.js';
 import { downloadUrl } from '../services/clipboard.js';
 import { loadExplorerSettings, saveExplorerSettings } from '../services/savedSettings.js';
 
@@ -59,16 +61,27 @@ const followMaster = (sets, master) => sets.map((set) => ({
   ...set, visible: master[groupOf(set)].visible, show: { ...master[groupOf(set)].show },
 }));
 
-/** A file's curve sets, from its measurements. Each takes the next color, and keeps it. */
-const curveSets = (id, results, nextColor) => results.map((result) => ({
+/** A file's curve sets, from its measurements, in the colors given. A curve set keeps its color. */
+const curveSets = (id, results, colors) => results.map((result, index) => ({
   key: `${id}:${result.channel || 'S'}`,
   channel: result.channel,
-  color: nextColor.current++,
+  color: colors[index],
   visible: true,
   show: { response: true, crosstalk: false, h2: false, h3: false },
   has: Object.fromEntries(CURVES.map((curve) => [curve.name, result[curve.name].f.length > 0])),
   result,
 }));
+
+/** Files with one more done: its card with its curve sets, which take colors the others leave free. */
+const withSets = (files, id, results, master) => {
+  const used = files.flatMap((file) => file.sets.map((set) => set.color));
+  return files.map((file) => {
+    if (file.id !== id) return file;
+    const sets = curveSets(id, results, freeColors(used, results.length));
+    // A linked file starts with the "All files" row's selection as it is now.
+    return { ...file, status: 'done', sets: file.linked ? followMaster(sets, master) : sets, sampleRate: results[0]?.sample_rate };
+  });
+};
 
 /** The checkbox and curve buttons of one curve set, as on a file card and on the "All files" row. */
 function CurveChoices({ name, visible, shown, has, onVisible, onShown }) {
@@ -272,9 +285,7 @@ export default function Explorer({ status, active, settings, onSettings, records
   const [error, setError] = useState(null);
   const [dragOver, setDragOver] = useState(false);
   const nextId = useRef(1);
-  const nextColor = useRef(0);
   const queue = useRef(Promise.resolve());
-  const lastRunId = useRef(null); // the latest batch of files, for usage tracking
   const inputRef = useRef(null);
   const zoomRef = useRef(null); // set by the plot: gives the region on screen
 
@@ -284,8 +295,8 @@ export default function Explorer({ status, active, settings, onSettings, records
   useEffect(() => { if (active) startAnalysisPool(); }, [active]);
 
   // Files are analyzed side by side (see analysisPool.js), and their cards are filled in file
-  // order: a file that is done waits for those before it, so each curve set takes the color it
-  // would have had one file at a time. One that fails shows its message in its row; the rest carry on.
+  // order: a file that is done waits for those before it, so the colors are given out in file
+  // order too. One that fails shows its message in its row; the rest carry on.
   const addFiles = useCallback((list) => {
     const chosen = [...list];
     if (!chosen.length) return;
@@ -302,17 +313,37 @@ export default function Explorer({ status, active, settings, onSettings, records
     }));
     setFiles((prev) => [...prev, ...items.map(({ file, ...rest }) => rest)]);
 
-    // The files added together are one run: its time runs from the first file's start to the
-    // last one's end, and the status line reports the whole of it.
-    // For usage tracking: the batch's ID, and the record and recording type it was added under.
-    const runId = newRunId();
+    // For usage tracking each file is a run of its own, started when its turn comes and finished
+    // when its analysis ends. These are the same for all that are added together.
     const addedAs = {
-      test_record: source.testRecord,
-      recording_type: source.recordingType === CUSTOM ? 'custom' : engineRecordingType(source.recordingType),
+      tab: 'explorer', test_record: source.testRecord, file_source: 'upload', file_count: 1,
+      riaa_choice: source.recordingType === CUSTOM
+        ? `Custom: ${riaaByHandWords(source.riaaMode, source.riaaInverse)}`
+        : recordingTypeWords(source.recordingType),
     };
+    const analyzeAsRun = (item) => {
+      let run = null;
+      const onStage = (stage) => {
+        patchFile(item.id, { status: stage });
+        if (run) return;
+        run = { run_id: newRunId(), ...addedAs, workers: String(workersInUse()) };
+        track('run_start', run);
+      };
+      const finished = async ({ ms }, failure) => {
+        const header = await item.file.slice(0, HEADER_BYTES).arrayBuffer().catch(() => new ArrayBuffer(0));
+        track('run_finish', {
+          ...run, ...outcomeOf(failure), analysis_ms: ms ?? 0, sample_rate: sampleRateWords([wavSampleRate(new Uint8Array(header))]),
+        });
+      };
+      const analysis = analyzeInPool(item.file, { ...item.settings, id: item.id, name: item.name, label: item.label }, onStage);
+      analysis.then(finished, (e) => finished(e, e));
+      return analysis;
+    };
+
+    // The status line reports the whole of what was added together, from the first file's start
+    // to the last one's end.
     queue.current = queue.current.then(async () => {
       const started = performance.now();
-      lastRunId.current = runId;
       const howMany = `${items.length} ${items.length === 1 ? 'file' : 'files'}`;
       let analyzed = 0;
       let failed = 0;
@@ -321,9 +352,13 @@ export default function Explorer({ status, active, settings, onSettings, records
       progress();
 
       const analyses = items.map((item) => {
-        const analysis = item.name.toLowerCase().endsWith('.wav')
-          ? analyzeInPool(item.file, { ...item.settings, id: item.id, name: item.name, label: item.label }, (stage) => patchFile(item.id, { status: stage }))
-          : Promise.reject(new Error('Only WAV files are supported.'));
+        let analysis;
+        if (item.name.toLowerCase().endsWith('.wav')) {
+          analysis = analyzeAsRun(item);
+        } else {
+          analysis = Promise.reject(new Error('Only WAV files are supported.'));
+          track('file_refused', { tab: 'explorer', error_kind: 'not_wav' });
+        }
         // Counted as each finishes, in whatever order that is.
         const count = () => { analyzed += 1; progress(); };
         analysis.then(count, count);
@@ -332,22 +367,14 @@ export default function Explorer({ status, active, settings, onSettings, records
 
       for (const [index, item] of items.entries()) {
         try {
-          const results = await analyses[index];
-          const sets = curveSets(item.id, results, nextColor);
-          // A linked file starts with the "All files" row's selection as it is now.
-          setFiles((prev) => prev.map((f) => (f.id === item.id
-            ? { ...f, status: 'done', sets: f.linked ? followMaster(sets, masterRef.current) : sets, sampleRate: results[0].sample_rate }
-            : f)));
+          const { results } = await analyses[index];
+          setFiles((prev) => withSets(prev, item.id, results, masterRef.current));
         } catch (e) {
           failed += 1;
           patchFile(item.id, { status: 'error', error: String(e?.message || e) });
         }
       }
 
-      track('explorer_run', {
-        run_id: runId, ...addedAs, file_count: items.length, failed_count: failed,
-        duration_ms: Math.round(performance.now() - started), workers: workersInUse(),
-      });
       const complete = `Analysis complete (${((performance.now() - started) / 1000).toFixed(1)} s)`;
       if (failed === 0) status.done(complete);
       else status.failed(`${complete}, ${failed} of ${howMany} failed`);
@@ -362,17 +389,15 @@ export default function Explorer({ status, active, settings, onSettings, records
     if (files.some((file) => file.sentRun === runId)) return false;
     // Linked if any link is on: the "All files" row's own, or any card's.
     const linked = linkFiles || files.some((file) => file.linked && file.status !== 'error');
-    const cards = sent.map(({ name, results }) => {
-      const id = nextId.current++;
-      // A measurement carries the id it was analyzed under. Here it takes its card's.
-      const sets = curveSets(id, results.map((result) => ({ ...result, id })), nextColor);
-      return {
-        id, name, label: baseName(name), renamed: false, status: 'done', linked, sentRun: runId,
-        settings: { test_record: results[0]?.test_record },
-        sets: linked ? followMaster(sets, master) : sets, sampleRate: results[0]?.sample_rate,
-      };
-    });
-    setFiles((prev) => [...prev, ...cards]);
+    const cards = sent.map(({ name, results }) => ({
+      id: nextId.current++, name, label: baseName(name), renamed: false, status: 'done', linked, sentRun: runId,
+      settings: { test_record: results[0]?.test_record }, sets: [],
+    }));
+    // A measurement carries the id it was analyzed under. Here it takes its card's.
+    setFiles((prev) => cards.reduce(
+      (all, { id }, index) => withSets(all, id, sent[index].results.map((result) => ({ ...result, id })), master),
+      [...prev, ...cards],
+    ));
     return true;
   };
 
@@ -479,20 +504,24 @@ export default function Explorer({ status, active, settings, onSettings, records
   const loaded = allSets.some((set) => finished[set.key]);
   const anyOn = allSets.some((set) => set.visible && CURVES.some((curve) => set.show[curve.name] && set.has[curve.name]));
   // The title is filled in from what the loaded files share, and worked out again whenever
-  // files come or go. Once the user edits it, it is theirs for the rest of the session.
+  // files come or go. Once the user edits it, it is theirs until the last file is removed.
   const autoTitle = useMemo(() => {
     const taking = files.filter((file) => file.status !== 'error');
     return titleByWhatIsShared(taking.map((file) => file.name), taking[0]?.settings.test_record);
   }, [files]);
+  useEffect(() => { if (!files.length) setTitleEdited(false); }, [files.length]);
   const title = titleEdited ? view.plotInfo : autoTitle;
   const base = fileNameBase(title || 'SJPlot comparison');
 
-  // The image or the CSV was downloaded.
-  const downloaded = (kind) => track('explorer_download', {
-    run_id: lastRunId.current, download_kind: kind,
-    curve_count: drawable.reduce((count, entry) => count + shownCurves(entry).length, 0),
-    smoothing: SMOOTHING_CHOICES.find((choice) => choice.value === view.smoothing)?.label.toLowerCase(),
-    norm_mode: NORM_MODE_NAMES[view.normMode],
+  // The image or the CSV was downloaded, or could not be. What is on the plot can come from many
+  // runs, so this belongs to the session and names no run.
+  const downloaded = (kind, failure) => track('explorer_download', {
+    tab: 'explorer', download_kind: kind,
+    smoothing: SMOOTHING_CHOICES.find((choice) => choice.value === view.smoothing)?.label,
+    norm_mode: normModeWords(view.normMode), normalize_hz: hzWords(view.normalize), end_hz: hzWords(view.endF),
+    files_shown: new Set(drawable.map((entry) => entry.file.id)).size,
+    curves_shown: drawable.reduce((count, entry) => count + shownCurves(entry).length, 0),
+    ...outcomeOf(failure),
   });
 
   const downloadImage = async () => {
@@ -515,6 +544,7 @@ export default function Explorer({ status, active, settings, onSettings, records
       // Back to the last analysis message, not "Ready".
       status.resume();
     } catch (e) {
+      downloaded('png', Object.assign(e, { kind: 'draw_error' }));
       status.failed('The image could not be drawn');
       setError({ message: String(e?.message || e), traceback: e?.traceback || '' });
     }
@@ -619,7 +649,7 @@ export default function Explorer({ status, active, settings, onSettings, records
 
       <Paper sx={{ overflow: 'hidden', display: loaded ? 'block' : 'none' }}>
         <ComparisonPlot
-          shown={drawable} emptyNote={anyOn ? '' : 'No curves are on'}
+          shown={drawable} anyFiles={files.length > 0} emptyNote={anyOn ? '' : 'No curves are on'}
           normalize={normalize ?? 1000} normalizeMode={view.normMode} active={active && loaded} zoomRef={zoomRef}
         />
       </Paper>
