@@ -1,12 +1,12 @@
 """
 Make the manual's two plot pictures, drawn by the engine itself with arrows added.
 
-    python3 tools/manual/plot_pictures.py
+    python3 tools/manual/plot_pictures.py [picture.png ...]
 
 images/manual/plot.png       a plot with its parts pointed out
 images/manual/unmeasured.png a stretch where points could not be measured
 
-An arrow is given the curve and the frequency it points at, and finds the level itself, so it
+With no names, both. An arrow is given the curve and the frequency it points at, and finds the level itself, so it
 stays on its curve when the plot's ranges or shape change. Needs make_recordings.py to have
 been run. The date on the plots is fixed, so a picture changes only when the drawing does.
 """
@@ -99,5 +99,10 @@ def save(fig, name):
 
 
 if __name__ == "__main__":
-    plot_picture()
-    unmeasured_picture()
+    pictures = {"plot.png": plot_picture, "unmeasured.png": unmeasured_picture}
+    wanted = sys.argv[1:] or list(pictures)
+    unknown = [name for name in wanted if name not in pictures]
+    if unknown:
+        raise SystemExit(f"Not a plot picture: {', '.join(unknown)}. They are {', '.join(pictures)}.")
+    for name in wanted:
+        pictures[name]()
