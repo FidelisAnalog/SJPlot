@@ -1,7 +1,9 @@
 /**
  * Make the manual's pictures of the page, with numbers on its controls.
  *
- *     cd tools/manual && npm ci && node page_pictures.mjs
+ *     cd tools/manual && npm ci && node page_pictures.mjs [picture.png ...]
+ *
+ * With no names, all five. With names, only those are written; the rest of the page is still gone through.
  *
  * Needs Google Chrome, the page built (cd spa && npm ci && npm run build), and the recordings
  * (python3 tools/manual/make_recordings.py). The page loads Python from the web.
@@ -22,6 +24,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const BUILD = path.resolve(here, '../../spa/dist/embed');
 const OUT = path.resolve(here, '../../images/manual');
 const recording = (name) => path.join(here, 'recordings', name);
+const PICTURES = ['standard.png', 'standard-plot.png', 'advanced.png', 'explorer-files.png', 'explorer-plot.png'];
+const wanted = process.argv.slice(2);
+const unknown = wanted.filter((name) => !PICTURES.includes(name));
+if (unknown.length) throw new Error(`Not a picture of the page: ${unknown.join(', ')}. They are ${PICTURES.join(', ')}.`);
 const NOW = new Date('2026-12-16T12:00:00'); // the date on the plots, fixed so the pictures only change when the page does
 
 const PAGE = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;background:#121212}</style></head>
@@ -83,6 +89,7 @@ async function number(page, picture, marks) {
 
 /** Number the controls and save the part of the page from the top of one element to the bottom of another. */
 async function picture(page, name, { from, to, marks }) {
+  if (wanted.length && !wanted.includes(name)) return;
   await page.evaluate(() => document.activeElement?.blur());
   await page.mouse.move(0, 0);
   await page.waitForTimeout(400);
