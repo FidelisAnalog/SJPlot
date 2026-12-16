@@ -11,7 +11,9 @@ export const MOVING_CARD = {
   '&[data-moving]': { zIndex: 2, bgcolor: '#333', borderColor: 'rgba(255,255,255,0.5)', boxShadow: 8 },
 };
 
-const LIFT_AFTER = 3;    // px the pointer moves before a card lifts, so a click does not move it
+const LIFT_AFTER = 3;    // px the mouse moves, with its button down, before a card lifts, so a click does not move it
+const HOLD_MS = 250;     // how long a finger rests on the strip before a card lifts
+const HOLD_SLACK = 5;    // px the finger may stray in that time: any more and it is not a hold
 const SLIDE_MS = 100;    // how long cards take to make room, and the moved one to settle
 const SCROLL_ZONE = 70;  // px from the top or bottom of the view where the page starts to scroll
 const SCROLL_SPEED = 18; // px a frame at the very edge
@@ -52,8 +54,11 @@ function scrollerOf(el) {
 /**
  * Moving the cards of a list into a new order: by dragging, or with the arrow keys on a card's strip.
  *
- * A card is dragged by its strip and by nothing else on it. The others make room as it passes them,
- * the page scrolls while it is held near the top or bottom of the view, and Escape puts it back.
+ * A card is dragged by its strip and by nothing else on it. With a mouse it lifts once the mouse has
+ * moved a little. With a finger it lifts once the finger has rested on the strip, so a swipe that
+ * happens to start there scrolls the page as it would anywhere else. The others make room as the
+ * card passes them, the page scrolls while it is held near the top or bottom of the view, and
+ * Escape puts it back.
  * The list is put in its new order only when the card is let go.
  *
  * @param {(ids: any[]) => void} onOrder Called with the cards' ids in their new order.
@@ -105,10 +110,26 @@ export function useCardMove(onOrder) {
     });
   };
 
+  /** From here on the card follows the pointer, starting from where the pointer is now. */
+  const lift = () => {
+    const now = drag.current;
+    now.lifted = true;
+    now.startY = now.y;
+    now.startScroll = now.scroller.scrollTop;
+    textSelection(false);
+    now.me.el.style.transition = 'none';
+    now.me.el.dataset.moving = '';
+  };
+
+  // Once a card is lifted the finger moves it, not the page. Safari only heeds a listener that was
+  // there before the touch began, and React's own cannot stop a scroll, so each strip has this one.
+  const holdPage = useRef((e) => { if (drag.current?.lifted) e.preventDefault(); });
+
   const scrollNearEdge = () => {
     const now = drag.current;
     if (!now || now.settling) return;
-    if (now.lifted) {
+    // A card lifted near the edge and not moved yet leaves the page where it is.
+    if (now.lifted && now.y !== now.startY) {
       const isPage = now.scroller === document.scrollingElement;
       const box = isPage ? { top: 0, bottom: window.innerHeight } : now.scroller.getBoundingClientRect();
       const above = box.top + SCROLL_ZONE - now.y;
@@ -128,6 +149,7 @@ export function useCardMove(onOrder) {
     const now = drag.current;
     if (!now || now.settling) return;
     cancelAnimationFrame(now.frame);
+    clearTimeout(now.hold);
     window.removeEventListener('keydown', onEscapeRef.current);
     if (!now.lifted) { drag.current = null; return; }
     now.settling = true;
@@ -159,6 +181,7 @@ export function useCardMove(onOrder) {
     const scroller = scrollerOf(me.el);
     drag.current = {
       items, from, to: from, me, room: me.height + space, scroller, startScroll: scroller.scrollTop, startY: e.clientY, y: e.clientY, lifted: false,
+      hold: e.pointerType === 'mouse' ? null : setTimeout(lift, HOLD_MS),
     };
     e.currentTarget.setPointerCapture(e.pointerId);
     onEscapeRef.current = onEscape;
@@ -171,11 +194,13 @@ export function useCardMove(onOrder) {
     if (!now || now.settling) return;
     now.y = e.clientY;
     if (!now.lifted) {
-      if (Math.abs(now.y - now.startY) <= LIFT_AFTER) return;
-      now.lifted = true;
-      textSelection(false);
-      now.me.el.style.transition = 'none';
-      now.me.el.dataset.moving = '';
+      const strayed = Math.abs(now.y - now.startY);
+      if (now.hold) {
+        if (strayed > HOLD_SLACK) finish(false);
+        return;
+      }
+      if (strayed <= LIFT_AFTER) return;
+      lift();
     }
     follow();
   };
@@ -197,6 +222,7 @@ export function useCardMove(onOrder) {
   useEffect(() => () => {
     if (drag.current) {
       cancelAnimationFrame(drag.current.frame);
+      clearTimeout(drag.current.hold);
       textSelection(true);
     }
     window.removeEventListener('keydown', onEscapeRef.current);
@@ -207,6 +233,7 @@ export function useCardMove(onOrder) {
       ref: (el) => { if (el) cards.current.set(id, el); else cards.current.delete(id); },
     }),
     strip: (id) => ({
+      ref: (el) => { el?.addEventListener('touchmove', holdPage.current, { passive: false }); },
       onPointerDown: onPointerDown(id),
       onPointerMove,
       onPointerUp: () => finish(true),

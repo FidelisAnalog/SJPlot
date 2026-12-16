@@ -103,8 +103,9 @@ const SWATCH = { width: 14, height: 14, flexShrink: 0 };
  * has one), made once for every linked file. Its link sets all the files at once, linked or on
  * their own, and is what new files start as. Its X removes every file, after asking.
  *
- * It is above or below the file cards, and its strip's arrow moves it to the other end. It has the
- * fill of the cards that act on everything: "Files to add", the smoothing card and "Downloads".
+ * It is there when there are two file cards or more. It is above or below them, and its strip's
+ * arrow moves it to the other end. It has the fill of the cards that act on everything: "Files to
+ * add", the smoothing card and "Downloads".
  */
 function MasterRow({ master, groups, counts, linkFiles, atTop, onMaster, onLinkFiles, onRemoveAll, onAtTop }) {
   const [asking, setAsking] = useState(false);
@@ -164,15 +165,16 @@ function MasterRow({ master, groups, counts, linkFiles, atTop, onMaster, onLinkF
  * A row per file: a name that can be edited, a status line, its link to the "All files" row,
  * a remove button, and its curve sets under it. The strip on its left is what it is moved by.
  * move: the card's and the strip's props from useCardMove.
+ * alone: it is the only file, so there is no "All files" row and no link to show.
  */
-function FileRow({ file, referenceMode, referenceKey, move, onRename, onRemove, onSet, onReference, onLink }) {
+function FileRow({ file, alone, referenceMode, referenceKey, move, onRename, onRemove, onSet, onReference, onLink }) {
   const failed = file.status === 'error';
   return (
     <Paper
       variant="outlined" {...move.card(file.id)}
       sx={{ ...CARD_WITH_STRIP, ...MOVING_CARD, borderColor: failed ? 'error.main' : 'divider' }}
     >
-      <MoveStrip aria-label={`Move ${file.label}`} {...move.strip(file.id)} sx={{ cursor: 'grab', '&:active': { cursor: 'grabbing' }, touchAction: 'none' }}>
+      <MoveStrip aria-label={`Move ${file.label}`} {...move.strip(file.id)} sx={{ cursor: 'grab', '&:active': { cursor: 'grabbing' }, touchAction: 'manipulation' }}>
         <DragIndicator fontSize="small" />
       </MoveStrip>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -186,7 +188,7 @@ function FileRow({ file, referenceMode, referenceKey, move, onRename, onRemove, 
             {statusLine(file)}
           </Typography>
         </Box>
-        {!failed && (
+        {!failed && !alone && (
           <Tooltip title={file.linked ? 'Follows the All files row. Click to set this file on its own.' : 'On its own. Click to follow the All files row.'}>
             <IconButton size="small" aria-label={file.linked ? 'Unlink' : 'Link'} color={file.linked ? 'primary' : 'default'} onClick={() => onLink(file.id, !file.linked)}>
               {file.linked ? <LinkIcon fontSize="small" /> : <LinkOff fontSize="small" />}
@@ -391,11 +393,6 @@ export default function Explorer({ status, active, settings, onSettings, records
     const byId = new Map(taking.map((file, index) => [file.id, names[index]]));
     return files.map((file) => (file.renamed || !byId.has(file.id) ? file : { ...file, label: byId.get(file.id) }));
   }, [files]);
-  // A change made on a file's own row. It takes that file off the "All files" row: from then
-  // on the file is its own, until it is linked again.
-  const patchSet = (key, patch) => setFiles((prev) => prev.map((f) => (f.sets.some((set) => set.key === key)
-    ? { ...f, linked: false, sets: f.sets.map((set) => (set.key === key ? { ...set, ...patch } : set)) }
-    : f)));
   // Linking a file gives it the "All files" row's selection; unlinking leaves it as it is.
   const linkFile = (id, linked) => setFiles((prev) => prev.map((f) => (f.id === id
     ? { ...f, linked, sets: linked ? followMaster(f.sets, master) : f.sets }
@@ -404,6 +401,25 @@ export default function Explorer({ status, active, settings, onSettings, records
   const changeMaster = (next) => {
     setMaster(next);
     setFiles((prev) => prev.map((f) => (f.linked ? { ...f, sets: followMaster(f.sets, next) } : f)));
+  };
+  // A change made on a file's own row. It takes that file off the "All files" row: from then
+  // on the file is its own, until it is linked again.
+  // The only file has no "All files" row to come off. It stays linked and its change is made to that
+  // row's selection, so the next file starts the same way. A curve it does not have is left as it was.
+  const patchSet = (key, patch) => {
+    const set = files.length === 1 && files[0].linked && files[0].sets.find((own) => own.key === key);
+    if (set) {
+      const group = groupOf(set);
+      const was = master[group];
+      const show = patch.show
+        ? Object.fromEntries(CURVES.map(({ name }) => [name, set.has[name] ? patch.show[name] : was.show[name]]))
+        : was.show;
+      changeMaster({ ...master, [group]: { ...was, ...patch, show } });
+      return;
+    }
+    setFiles((prev) => prev.map((f) => (f.sets.some((own) => own.key === key)
+      ? { ...f, linked: false, sets: f.sets.map((own) => (own.key === key ? { ...own, ...patch } : own)) }
+      : f)));
   };
   // The row's own link: every file linked, or every file on its own; new files start the same way.
   const linkAllFiles = (linked) => {
@@ -513,7 +529,7 @@ export default function Explorer({ status, active, settings, onSettings, records
   const setSourceField = (key) => (e) => setSource({ ...source, [key]: e.target.value });
   const setViewField = (key) => (e) => setView({ ...view, [key]: e.target.value });
   const field = { size: 'small', fullWidth: true };
-  const masterCard = (
+  const masterCard = files.length > 1 && (
     <MasterRow
       key="all" master={master} groups={['L', 'R', 'S'].filter((group) => allSets.some((set) => groupOf(set) === group))}
       counts={{ files: files.length, linked: files.filter((file) => file.linked && file.status !== 'error').length }}
@@ -575,7 +591,7 @@ export default function Explorer({ status, active, settings, onSettings, records
           {masterAtTop && masterCard}
           {namedFiles.map((file) => (
             <FileRow
-              key={file.id} file={file} referenceMode={referenceMode} referenceKey={referenceKey} move={move}
+              key={file.id} file={file} alone={files.length === 1} referenceMode={referenceMode} referenceKey={referenceKey} move={move}
               onRename={renameFile} onRemove={removeFile} onSet={patchSet} onReference={setPickedReference} onLink={linkFile}
             />
           ))}
