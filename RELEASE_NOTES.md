@@ -4,7 +4,7 @@ SJPlot is at [myhi.fi/tools/sjplot](https://myhi.fi/tools/sjplot).
 
 ## 19.1.2
 
-Not released yet.
+December 16, 2026
 
 * The Explorer has 20 curve colors, up from 10. The first ten are as they were. A new curve takes the first color not in use.
 * Removing the last file from the Explorer gives a fresh start: the colors, the zoom and a typed title are reset. The smoothing, normalization and curve choices stay.
