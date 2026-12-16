@@ -1,0 +1,8 @@
+{
+  "name": "sjplot-manual-pictures",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "playwright-core": "^1.50.0"
+  }
+}
