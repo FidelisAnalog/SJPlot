@@ -80,7 +80,7 @@ import json
 import io
 
 
-__version__ = "19.1.2"
+__version__ = "19.1.3"
 
 
 logger = logging.getLogger(__name__)
@@ -162,9 +162,13 @@ def find_nearest(array, value):
 
 
 def normxg7001(signal, Fs):
-    """The XG-7001's own filter, applied to the signal."""
-    b, a = FILTER_COEFFICIENTS[Fs]["xg7001"]
-    return lfilter(b,a,signal,axis=0)
+    """
+    The XG-7001's own filter, applied to the signal: the record's bass boost from 20 Hz up, with
+    the turntable's rumble below 20 Hz held down. It is two filters, run one after the other.
+    """
+    for b, a in FILTER_COEFFICIENTS[Fs]["xg7001"]:
+        signal = lfilter(b,a,signal,axis=0)
+    return signal
 
 
 def norm_ortofon_flokason(signal, Fs):
@@ -254,20 +258,27 @@ def riaa_settings(file_settings):
 # Reading and equalizing the audio
 # ---------------------------------------------------------------------------
 
-# Filter coefficients, by sample rate: (b, a) for each filter. A rate with no entry has
-# no filters, so a file at that rate can only be run without them. A file below 96 kHz is
-# resampled to 96 kHz first, so 96 kHz is the lowest rate here.
+# Filter coefficients, by sample rate: (b, a) for each filter, except the XG-7001's, which is
+# a list of two (b, a) to be run one after the other. A rate with no entry has no filters, so a
+# file at that rate can only be run without them. A file below 96 kHz is resampled to 96 kHz
+# first, so 96 kHz is the lowest rate here.
 #
 # The RIAA bass and treble filters and the Ortofon filter each read 0 dB at 1 kHz. The
-# XG-7001 filter reads +0.263 dB at 1 kHz and 0 dB at the top, at every rate.
+# XG-7001 filter reads +0.264 dB at 1 kHz and 0 dB at the top, at every rate.
 #
 # 96 kHz: the RIAA bass filter is Scott Wurcer's published design, matched to the analog curve
 # from 20 Hz to 20 kHz. The treble filter is by the same method but longer than the others
 # (five numbers in each list, not three), matched from 20 Hz to 47.6 kHz, where a sweep in a
 # 96 kHz file ends; it is within 0.003 dB of the curve over that range. A three-number treble
 # filter cannot hold that far at 96 kHz. 176.4 and 192 kHz: by the same method, with the treble
-# filter matched from 20 Hz to 50 kHz, so it holds across a record that sweeps to 50 kHz. The
-# XG-7001 filter at those two rates is the 96 kHz one's own pole and zero carried to the rate.
+# filter matched from 20 Hz to 50 kHz, so it holds across a record that sweeps to 50 kHz.
+#
+# The XG-7001 filter is by the same method at every rate. From 20 Hz up it is within 0.0013 dB of
+# the record's bass boost, a first-order one that turns over at 250 Hz. That boost alone goes on
+# rising below 20 Hz, where the record has nothing but the turntable has rumble, and the finder
+# and the analysis both follow the strongest tone. So from 4.5 to 9.5 Hz the filter is at least
+# 25 dB below the boost. Its two parts are not multiplied out into one (b, a): the poles are so
+# close to 1 that a single pair of lists does not hold them in double precision.
 FILTER_COEFFICIENTS = {
     96000: {
         "riaa_treble": ([0.1240729521187305, 0.2627542105600484, 0.1814064007739998,
@@ -276,8 +287,10 @@ FILTER_COEFFICIENTS = {
                          -0.8042083326076942, -0.1694053368876787]),
         "riaa_bass":   ([0.90861261463964900, -0.52293147388301200, -0.34491369168550900],
                         [1, -0.60450091, -0.39094593]),
-        "xg7001":      ([1.0080900, -0.9917285, 0],
-                        [1, -0.9998364, 0]),
+        "xg7001":      [([1.007366763971963, -1.9983927377932664, 0.9910259738213035],
+                         [1, -1.998520710661794, 0.9985214703370738]),
+                        ([1, -1.9999996744467519, 1],
+                         [1, -1.9995897532035234, 0.9995904946390993])],
         "ortofon_flokason": ([0.73137993061956, -0.39063797071820, -0.27569578143734],
                              [1, -0.59106473412185, -0.39977762693709]),
     },
@@ -286,8 +299,10 @@ FILTER_COEFFICIENTS = {
                         [1, -0.69674359564522, -0.2136771476311]),
         "riaa_bass":   ([0.9025701334986438, -0.7616444569768529, -0.12277004786350422],
                         [1, -0.85975184994654, -0.13822043129457]),
-        "xg7001":      ([1.0043988058373827, -0.995494256162043, 0],
-                        [1, -0.9999109626668163, 0]),
+        "xg7001":      [([1.0040750448882627, -1.999253313233045, 0.9951782683447823],
+                         [1, -1.9991948616183244, 0.9991950866894307]),
+                        ([1, -1.9999999035799514, 1],
+                         [1, -1.9997768995315128, 0.9997771191451345])],
         "ortofon_flokason": ([0.7217379791932038, -0.5684519922583053, -0.12352319581985205],
                              [1, -0.81909239540313, -0.17671739852529]),
     },
@@ -296,8 +311,10 @@ FILTER_COEFFICIENTS = {
                         [1, -0.7143715651349059, -0.20387798734929968]),
         "riaa_bass":   ([0.9019826370591387, -0.5369549362378594, -0.34468313894757874],
                         [1, -0.60991836665895, -0.38780944269036]),
-        "xg7001":      ([1.0040406902642318, -0.9958596056578715, 0],
-                        [1, -0.9999181966542432, 0]),
+        "xg7001":      [([1.0037555384663568, -1.9993368220684478, 0.9955812836020909],
+                         [1, -1.9992602717172985, 0.999260461706387]),
+                        ([1, -1.9999999186116861, 1],
+                         [1, -1.9997950409839318, 0.9997952263618116])],
         "ortofon_flokason": ([0.7207990347280596, -0.38849216527059066, -0.29911791882441646],
                              [1, -0.56795182743937, -0.42737560868134]),
     },

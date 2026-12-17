@@ -91,7 +91,8 @@ its capitals.
 
 Three records have processing of their own. `STR100`: each curve is corrected by 6.02 dB
 per octave from 40 to 500 Hz, for the record's constant velocity characteristic. `XG7001`:
-the record's own bass filter, on the whole file. `ORTOFON-FLOKASON`: below.
+the record's own bass filter, on the whole file; it boosts the bass from 20 Hz up and holds
+down the turntable's rumble below that. `ORTOFON-FLOKASON`: below.
 
 `ORTOFON-FLOKASON`, shown as "Ortofon (flokason)", is an Ortofon test record whose sweep runs
 from 800 Hz to 20 kHz. It was cut with the compensation running at half speed, so its bass

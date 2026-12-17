@@ -2,6 +2,13 @@
 
 SJPlot is at [myhi.fi/tools/sjplot](https://myhi.fi/tools/sjplot).
 
+## 19.1.3
+
+Not released yet.
+
+* Fixed: turntable rumble could spoil an XG-7001 recording. The record's bass correction also boosted the rumble below 20 Hz, where the record has nothing. With strong rumble, a sweep could be found in two pieces, and curves could have missing points. The correction now holds the rumble down, by at least 25 dB from 4.5 to 9.5 Hz. From 20 Hz up it is the same as before, to within 0.0013 dB.
+* XG-7001 curves move where rumble had been spilling into them. On four recordings without RIAA, the plotted response moved by up to 0.31 dB at 20 Hz, 0.19 dB at 25 Hz, 0.07 dB from 30 Hz to 1 kHz, and 0.03 dB above that. Crosstalk moved by up to 1.5 dB, and the harmonics by up to 1.1 dB. Other records are not affected.
+
 ## 19.1.2
 
 December 16, 2026
