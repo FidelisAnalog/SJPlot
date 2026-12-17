@@ -6,7 +6,7 @@ SJPlot is at [myhi.fi/tools/sjplot](https://myhi.fi/tools/sjplot).
 
 December 17, 2026
 
-* Internal changes only. Nothing looks or works differently.
+* Explorer colors go by place in the list, always in the same order: the first sweep is blue, the second orange, and so on. Moving, adding or removing a file gives the colors out again from the top. Before, a sweep kept its color when its file was moved, and a new file took the first color not in use.
 
 ## 19.1.3
 

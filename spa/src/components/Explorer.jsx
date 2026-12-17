@@ -14,7 +14,7 @@ import {
   DEFAULT_EQUIP_INFO, RECORDING_TYPES, RIAA_MODES, engineRecordingType, knownRecord,
 } from '../config/testRecords.js';
 import {
-  CURVES, DEFAULT_SMOOTHING, SMOOTHING_CHOICES, baseName, colorOf, comparisonCsv, freeColors, levelsFromShown, namesByWhatDiffers, shownCurves, shownSets,
+  CURVES, DEFAULT_SMOOTHING, SMOOTHING_CHOICES, baseName, colorOf, colorsByPlace, comparisonCsv, levelsFromShown, namesByWhatDiffers, shownCurves, shownSets,
   smoothingMark,
   titleByWhatIsShared,
 } from '../plot/comparison.js';
@@ -62,27 +62,23 @@ const followMaster = (sets, master) => sets.map((set) => ({
   ...set, visible: master[groupOf(set)].visible, show: { ...master[groupOf(set)].show },
 }));
 
-/** A file's curve sets, from its measurements, in the colors given. A curve set keeps its color. */
-const curveSets = (id, results, colors) => results.map((result, index) => ({
+/** A file's curve sets, from its measurements. Their colors come from their places in the list: see colorsByPlace. */
+const curveSets = (id, results) => results.map((result) => ({
   key: `${id}:${result.channel || 'S'}`,
   channel: result.channel,
-  color: colors[index],
   visible: true,
   show: { response: true, crosstalk: false, h2: false, h3: false },
   has: Object.fromEntries(CURVES.map((curve) => [curve.name, result[curve.name].f.length > 0])),
   result,
 }));
 
-/** Files with one more done: its card with its curve sets, which take colors the others leave free. */
-const withSets = (files, id, results, master) => {
-  const used = files.flatMap((file) => file.sets.map((set) => set.color));
-  return files.map((file) => {
-    if (file.id !== id) return file;
-    const sets = curveSets(id, results, freeColors(used, results.length));
-    // A linked file starts with the "All files" row's selection as it is now.
-    return { ...file, status: 'done', sets: file.linked ? followMaster(sets, master) : sets, sampleRate: results[0]?.sample_rate };
-  });
-};
+/** Files with one more done: its card with its curve sets. */
+const withSets = (files, id, results, master) => files.map((file) => {
+  if (file.id !== id) return file;
+  const sets = curveSets(id, results);
+  // A linked file starts with the "All files" row's selection as it is now.
+  return { ...file, status: 'done', sets: file.linked ? followMaster(sets, master) : sets, sampleRate: results[0]?.sample_rate };
+});
 
 /** The checkbox and curve buttons of one curve set, as on a file card and on the "All files" row. */
 function CurveChoices({ name, visible, shown, has, onVisible, onShown }) {
@@ -296,8 +292,8 @@ export default function Explorer({ status, active, settings, onSettings, records
   useEffect(() => { if (active) startAnalysisPool(); }, [active]);
 
   // Files are analyzed side by side (see analysisPool.js), and their cards are filled in file
-  // order: a file that is done waits for those before it, so the colors are given out in file
-  // order too. One that fails shows its message in its row; the rest carry on.
+  // order: a file that is done waits for those before it, so no card already filled in changes
+  // color as the rest come in. One that fails shows its message in its row; the rest carry on.
   const addFiles = useCallback((list) => {
     const chosen = [...list];
     if (!chosen.length) return;
@@ -412,12 +408,13 @@ export default function Explorer({ status, active, settings, onSettings, records
   const renameFile = (id, label) => patchFile(id, { label, renamed: true });
 
   // Each file named by what sets it apart from the others loaded, worked out again whenever
-  // files come or go. Files that failed take no part, and keep their full names.
+  // files come or go. Files that failed take no part, and keep their full names. And each curve
+  // set in the color of its place in the list.
   const namedFiles = useMemo(() => {
     const taking = files.filter((file) => file.status !== 'error');
     const names = namesByWhatDiffers(taking.map((file) => file.name));
     const byId = new Map(taking.map((file, index) => [file.id, names[index]]));
-    return files.map((file) => (file.renamed || !byId.has(file.id) ? file : { ...file, label: byId.get(file.id) }));
+    return colorsByPlace(files.map((file) => (file.renamed || !byId.has(file.id) ? file : { ...file, label: byId.get(file.id) })));
   }, [files]);
   // Linking a file gives it the "All files" row's selection; unlinking leaves it as it is.
   const linkFile = (id, linked) => setFiles((prev) => prev.map((f) => (f.id === id
@@ -461,8 +458,8 @@ export default function Explorer({ status, active, settings, onSettings, records
   const referenceKey = visibleKeys.includes(pickedReference) ? pickedReference : (visibleKeys[0] ?? null);
 
   // The cards' order is the order of the legend, of the curves on the plot and of the CSV's columns.
-  // Moving a card changes nothing else: a curve set keeps its color, and a reference nobody picked
-  // (the first one shown) is held, so a move never shifts the curves' levels.
+  // The colors go by it too: see colorsByPlace. A reference nobody picked (the first one shown) is
+  // held, so a move never shifts the curves' levels.
   const move = useCardMove((ids) => {
     if (referenceMode) setPickedReference(referenceKey);
     const place = (file) => { const index = ids.indexOf(file.id); return index < 0 ? ids.length : index; };
