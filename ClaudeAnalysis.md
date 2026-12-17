@@ -1,6 +1,6 @@
 # SJPlot Signal Processing Pipeline Analysis
 
-This describes the processing in `SJPlot.py` version 19.1.2, stage by stage: what is done to
+This describes the processing in `SJPlot.py` version 19.1.3, stage by stage: what is done to
 the audio, with which numbers, and in which function. It was written by an AI from that
 version's code. Where it differs from the code, the code is right.
 
@@ -180,11 +180,18 @@ Three records have processing of their own:
   to 40 Hz. Every point from 40 Hz up to 500 Hz gets
   `20*log10((f/500)^((-6.02/20)/log10(2)))` added, which is 6.02 dB for each octave below
   500 Hz: nothing at 500 Hz, 6.02 dB at 250 Hz, 21.9 dB at 40 Hz.
-- **XG-7001**, a filter on the whole file (`normxg7001`). It is a first-order bass boost
-  that turns over at 250 Hz and levels off at 2.5 Hz; it reads +0.263 dB at 1 kHz and 0 dB
-  at the top. At 96 kHz: b = 1.0080900, -0.9917285, 0; a = 1, -0.9998364, 0. The 176.4 and
-  192 kHz ones are that filter's own pole and zero carried to the rate, and are within
-  0.0002 dB of it from 20 Hz to 48 kHz.
+- **XG-7001**, a filter on the whole file (`normxg7001`). From 20 Hz up it is the record's
+  bass boost: first-order, turning over at 250 Hz, +21.9 dB at 20 Hz, +0.264 dB at 1 kHz and
+  0 dB at the top. The boost alone (b = 1.0080900, -0.9917285; a = 1, -0.9998364 at 96 kHz)
+  goes on rising below 20 Hz, to +33 dB at 5 Hz. That raises the turntable's rumble, and both
+  the finder and the analysis follow the strongest tone. So the filter is at least 25 dB below
+  the boost from 4.5 to 9.5 Hz. It is by the same method as the RIAA filters, matched to the
+  boost from 20 Hz to 47.6 kHz (50 kHz at 176.4 and 192 kHz), and is within 0.0013 dB of it at
+  every rate. It is two second-order filters, run one after the other, because one pair of
+  lists cannot hold its poles in double precision. At 96 kHz:
+  b = 1.007366763971963, -1.9983927377932664, 0.9910259738213035;
+  a = 1, -1.998520710661794, 0.9985214703370738; then
+  b = 1, -1.9999996744467519, 1; a = 1, -1.9995897532035234, 0.9995904946390993.
 - **Ortofon (flokason)**, a filter on the whole file (`norm_ortofon_flokason`): the bass RIAA
   filter with both turnover frequencies doubled (100 Hz and 1 kHz), 0 dB at 1 kHz.
   At 96 kHz: b = 0.73137993061956, -0.39063797071820, -0.27569578143734;
