@@ -2,7 +2,7 @@
 
 🌐 **Use it online, nothing to install:** [myhi.fi/tools/sjplot](https://myhi.fi/tools/sjplot)
 
-19.1.3
+19.1.4
 
 ## Overview
 SJPlot was originally conceived by Scott Wurcer as a tool to accurately plot the frequency response of phono cartridges using the logarithmic sweep tracks found on common (and some not so common) test records.

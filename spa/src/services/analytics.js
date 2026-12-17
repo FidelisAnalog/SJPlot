@@ -24,7 +24,9 @@
  *                             a Standard or Advanced plot was taken: run_id, tab, test_record,
  *                             riaa_choice, the tab's own settings, outcome
  *   sjplot_explorer_download  the Explorer's image or CSV was taken: tab, download_kind, smoothing,
- *                             norm_mode, normalize_hz, end_hz, files_shown, curves_shown, outcome
+ *                             norm_mode, normalize_hz, end_hz, files_shown, curves_shown,
+ *                             curve_response, curve_crosstalk, curve_2h, curve_3h, outcome; and
+ *                             for the image, which keeps the zoom, zoom_low_hz, zoom_high_hz
  *   sjplot_file_refused       a file the user gave never became a run: tab, error_kind
  *   sjplot_link_error         the file named in the page's address could not be loaded: error_kind
  *   sjplot_python_load_error  Python did not load: error_kind
@@ -49,6 +51,8 @@ const NORM_MODE_WORDS = {
   relative: 'Relative', absolute: 'Absolute',
   balance: 'Relative', same_point: 'Absolute', reference: 'Reference',
 };
+// A field for each kind of curve, so that each can be counted alone or with any other.
+const CURVE_FIELDS = { response: 'curve_response', crosstalk: 'curve_crosstalk', h2: 'curve_2h', h3: 'curve_3h' };
 
 /** riaa_choice where a recording type is picked, as in Standard: "With RIAA". */
 export const recordingTypeWords = (recordingType) => RECORDING_TYPE_WORDS[recordingType];
@@ -58,6 +62,22 @@ export const plotStyleWords = (style) => PLOT_STYLE_WORDS[style];
 export const normModeWords = (normMode) => NORM_MODE_WORDS[normMode];
 /** A frequency box as it stands. */
 export const hzWords = (text) => String(text).trim() || 'left blank';
+/**
+ * For each kind of curve, whether the plot has any: "on" or "off".
+ * @param {string[]} names The name of every curve on the plot.
+ */
+export const curveFields = (names) => Object.fromEntries(
+  Object.entries(CURVE_FIELDS).map(([name, field]) => [field, names.includes(name) ? 'on' : 'off']),
+);
+/**
+ * zoom_low_hz and zoom_high_hz. To two digits: a zoom is dragged by hand, so to the last hertz
+ * hardly any two would be alike in the reports.
+ * @param {number[]} [range] The frequencies zoomed to, [low, high]. None when the frequency range is not zoomed.
+ */
+export const zoomFields = (range) => {
+  const [low, high] = range ? range.map((hz) => String(Number(hz.toPrecision(2)))) : ['not zoomed', 'not zoomed'];
+  return { zoom_low_hz: low, zoom_high_hz: high };
+};
 
 /** A new random ID. */
 function newId() {

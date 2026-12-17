@@ -21,7 +21,8 @@ import {
 import { bandFrequencies, drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
 import { analyzeInPool, startAnalysisPool, workersInUse } from '../services/analysisPool.js';
 import {
-  HEADER_BYTES, hzWords, newRunId, normModeWords, outcomeOf, recordingTypeWords, riaaByHandWords, sampleRateWords, track, wavSampleRate,
+  HEADER_BYTES, curveFields, hzWords, newRunId, normModeWords, outcomeOf, recordingTypeWords, riaaByHandWords, sampleRateWords, track,
+  wavSampleRate, zoomFields,
 } from '../services/analytics.js';
 import { downloadUrl } from '../services/clipboard.js';
 import { loadExplorerSettings, saveExplorerSettings } from '../services/savedSettings.js';
@@ -515,18 +516,22 @@ export default function Explorer({ status, active, settings, onSettings, records
 
   // The image or the CSV was downloaded, or could not be. What is on the plot can come from many
   // runs, so this belongs to the session and names no run.
-  const downloaded = (kind, failure) => track('explorer_download', {
+  // own: what only that kind of download has.
+  const downloaded = (kind, own, failure) => track('explorer_download', {
     tab: 'explorer', download_kind: kind,
     smoothing: SMOOTHING_CHOICES.find((choice) => choice.value === view.smoothing)?.label,
     norm_mode: normModeWords(view.normMode), normalize_hz: hzWords(view.normalize), end_hz: hzWords(view.endF),
     files_shown: new Set(drawable.map((entry) => entry.file.id)).size,
     curves_shown: drawable.reduce((count, entry) => count + shownCurves(entry).length, 0),
-    ...outcomeOf(failure),
+    ...curveFields(drawable.flatMap((entry) => shownCurves(entry).map((curve) => curve.name))),
+    ...own, ...outcomeOf(failure),
   });
 
   const downloadImage = async () => {
     setError(null);
     status.begin();
+    // The region on screen now: the image's, whatever is zoomed while it is being drawn.
+    const region = zoomRef.current?.() ?? null;
     try {
       const items = drawable.map((entry) => ({
         ...entry.curves, label: entry.file.label, color: entry.set.color, show: shownCurves(entry).map((curve) => curve.name),
@@ -537,14 +542,14 @@ export default function Explorer({ status, active, settings, onSettings, records
         normalize, normalize_mode: view.normMode, reference: Math.max(0, drawable.findIndex((entry) => entry.isReference)),
         start_f: null, end_f: endF, smoothing: view.smoothing,
         // The image covers what is on screen: its dB ranges always, its frequency range when zoomed.
-        view: zoomRef.current?.() ?? null,
+        view: region,
       });
       downloadUrl(`data:image/png;base64,${drawn.png}`, `${base}.png`);
-      downloaded('png');
+      downloaded('png', zoomFields(region?.x));
       // Back to the last analysis message, not "Ready".
       status.resume();
     } catch (e) {
-      downloaded('png', Object.assign(e, { kind: 'draw_error' }));
+      downloaded('png', zoomFields(region?.x), Object.assign(e, { kind: 'draw_error' }));
       status.failed('The image could not be drawn');
       setError({ message: String(e?.message || e), traceback: e?.traceback || '' });
     }

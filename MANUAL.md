@@ -1,6 +1,6 @@
 # SJPlot manual
 
-<!-- Last checked against commit 31cc56c (version 19.1.3). To bring this file, the README
+<!-- Last checked against commit 2ddeb4a (version 19.1.4). To bring this file, the README
      and the release notes up to date, follow tools/manual/UPDATE.md. The numbered lists follow the
      numbers in the pictures, which are made by the scripts in tools/manual. -->
 
