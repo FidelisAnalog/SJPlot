@@ -21,8 +21,8 @@ import {
 import { bandFrequencies, drawComparisonPlot, finishCurves } from '../services/pyBridge.js';
 import { analyzeInPool, startAnalysisPool, workersInUse } from '../services/analysisPool.js';
 import {
-  HEADER_BYTES, curveFields, hzWords, newRunId, normModeWords, outcomeOf, recordingTypeWords, riaaByHandWords, sampleRateWords, track,
-  wavSampleRate, zoomFields,
+  HEADER_BYTES, curveFields, hzWords, newCardNumber, newRunId, normModeWords, outcomeOf, recordingTypeWords, riaaByHandWords, sampleRateWords,
+  track, trackExplorer, wavSampleRate, zoomFields,
 } from '../services/analytics.js';
 import { downloadUrl } from '../services/clipboard.js';
 import { loadExplorerSettings, saveExplorerSettings } from '../services/savedSettings.js';
@@ -79,6 +79,17 @@ const withSets = (files, id, results, master) => files.map((file) => {
   // A linked file starts with the "All files" row's selection as it is now.
   return { ...file, status: 'done', sets: file.linked ? followMaster(sets, master) : sets, sampleRate: results[0]?.sample_rate };
 });
+
+/**
+ * For usage tracking: the one choice that changed a curve set's selection, as the control used and
+ * what it was set to. The checkbox beside the set's name is "Show".
+ * has: the curves the set has, on a file's card. The "All files" row has them all.
+ */
+const choiceMade = (was, next, has) => {
+  if (was.visible !== next.visible) return { control: 'Show', set_to: next.visible ? 'on' : 'off' };
+  const curve = CURVES.find(({ name }) => (!has || has[name]) && Boolean(was.show[name]) !== Boolean(next.show[name]));
+  return curve ? { control: curve.label, set_to: next.show[curve.name] ? 'on' : 'off' } : null;
+};
 
 /** The checkbox and curve buttons of one curve set, as on a file card and on the "All files" row. */
 function CurveChoices({ name, visible, shown, has, onVisible, onShown }) {
@@ -285,6 +296,21 @@ export default function Explorer({ status, active, settings, onSettings, records
   const queue = useRef(Promise.resolve());
   const inputRef = useRef(null);
   const zoomRef = useRef(null); // set by the plot: gives the region on screen
+  const filesRef = useRef(files);
+  filesRef.current = files;
+
+  // Usage tracking. An event is noted where the user acts, and sent once the page has drawn the
+  // result (see below), so that it can say what is on the plot after it. The notes are kept as
+  // state, so the draw that shows a note is the one that shows what the user's action changed.
+  const [noted, setNoted] = useState([]);
+  const note = useCallback((name, fields) => setNoted((notes) => [...notes, [name, fields]]), []);
+  // A control was used: on a file's card, on the "All files" card, or on the plot.
+  // A card that has not got its curves (its file is still being analyzed, or failed) is not reported.
+  const usedOnCard = (file, fields) => {
+    if (file?.card) note('explorer_change', { control_on: 'Card', card: file.card, run_id: file.runId, ...fields });
+  };
+  const usedOnAllFiles = (fields) => note('explorer_change', { control_on: 'All files', ...fields });
+  const usedOnPlot = (fields) => note('explorer_change', { control_on: 'Plot', ...fields });
 
   const patchFile = (id, patch) => setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)));
 
@@ -324,6 +350,7 @@ export default function Explorer({ status, active, settings, onSettings, records
         patchFile(item.id, { status: stage });
         if (run) return;
         run = { run_id: newRunId(), ...addedAs, workers: String(workersInUse()) };
+        item.run = run;
         track('run_start', run);
       };
       const finished = async ({ ms }, failure) => {
@@ -365,7 +392,15 @@ export default function Explorer({ status, active, settings, onSettings, records
       for (const [index, item] of items.entries()) {
         try {
           const { results } = await analyses[index];
-          setFiles((prev) => withSets(prev, item.id, results, masterRef.current));
+          // A file removed while it was being analyzed makes no card.
+          if (!filesRef.current.some((file) => file.id === item.id)) continue;
+          // The card's number, and the run its curves came from, stay with the file for usage tracking.
+          const card = newCardNumber();
+          const runId = item.run?.run_id;
+          setFiles((prev) => withSets(prev, item.id, results, masterRef.current).map((file) => (file.id === item.id ? { ...file, card, runId } : file)));
+          note('explorer_card', {
+            control: 'Files to add', card, card_source: 'upload', run_id: runId, test_record: addedAs.test_record, riaa_choice: addedAs.riaa_choice,
+          });
         } catch (e) {
           failed += 1;
           patchFile(item.id, { status: 'error', error: String(e?.message || e) });
@@ -376,25 +411,32 @@ export default function Explorer({ status, active, settings, onSettings, records
       if (failed === 0) status.done(complete);
       else status.failed(`${complete}, ${failed} of ${howMany} failed`);
     });
-  }, [source, status, linkFiles]);
+  }, [source, status, linkFiles, note]);
 
   // "Send to Explorer", under a Standard or Advanced plot: that plot's measurements come in as
   // they are, a card for each of its files, as if the files had been added here. Nothing is
   // analyzed again. A plot whose cards are still here is not taken a second time.
   // Returns whether the plot was taken.
-  takeRef.current = ({ runId, files: sent }) => {
+  takeRef.current = ({ run, files: sent }) => {
+    const runId = run.run_id;
     if (files.some((file) => file.sentRun === runId)) return false;
     // Linked if any link is on: the "All files" row's own, or any card's.
     const linked = linkFiles || files.some((file) => file.linked && file.status !== 'error');
     const cards = sent.map(({ name, results }) => ({
       id: nextId.current++, name, label: baseName(name), renamed: false, status: 'done', linked, sentRun: runId,
-      settings: { test_record: results[0]?.test_record }, sets: [],
+      settings: { test_record: results[0]?.test_record }, sets: [], card: newCardNumber(), runId,
     }));
     // A measurement carries the id it was analyzed under. Here it takes its card's.
     setFiles((prev) => cards.reduce(
       (all, { id }, index) => withSets(all, id, sent[index].results.map((result) => ({ ...result, id })), master),
       [...prev, ...cards],
     ));
+    // For usage tracking a sent plot is its cards: the tab it came from, and what that tab had set.
+    for (const { card } of cards) {
+      note('explorer_card', {
+        control: 'Send to Explorer', card, card_source: run.tab, run_id: runId, test_record: run.test_record, riaa_choice: run.riaa_choice,
+      });
+    }
     return true;
   };
 
@@ -403,9 +445,16 @@ export default function Explorer({ status, active, settings, onSettings, records
   const sentHere = [...new Set(files.map((file) => file.sentRun).filter(Boolean))].join(' ');
   useEffect(() => { onSent(sentHere ? sentHere.split(' ') : []); }, [sentHere, onSent]);
 
-  const removeFile = (id) => setFiles((prev) => prev.filter((f) => f.id !== id));
-  // A name the user types is theirs: it is never worked out again.
-  const renameFile = (id, label) => patchFile(id, { label, renamed: true });
+  const fileOf = (id) => files.find((file) => file.id === id);
+  const removeFile = (id) => {
+    usedOnCard(fileOf(id), { control: 'Remove' });
+    setFiles((prev) => prev.filter((f) => f.id !== id));
+  };
+  // A name the user types is theirs: it is never worked out again. Reported once, and never the name.
+  const renameFile = (id, label) => {
+    if (!fileOf(id)?.renamed) usedOnCard(fileOf(id), { control: 'Name', set_to: 'edited' });
+    patchFile(id, { label, renamed: true });
+  };
 
   // Each file named by what sets it apart from the others loaded, worked out again whenever
   // files come or go. Files that failed take no part, and keep their full names. And each curve
@@ -417,9 +466,12 @@ export default function Explorer({ status, active, settings, onSettings, records
     return colorsByPlace(files.map((file) => (file.renamed || !byId.has(file.id) ? file : { ...file, label: byId.get(file.id) })));
   }, [files]);
   // Linking a file gives it the "All files" row's selection; unlinking leaves it as it is.
-  const linkFile = (id, linked) => setFiles((prev) => prev.map((f) => (f.id === id
-    ? { ...f, linked, sets: linked ? followMaster(f.sets, master) : f.sets }
-    : f)));
+  const linkFile = (id, linked) => {
+    usedOnCard(fileOf(id), { control: 'Link', set_to: linked ? 'on' : 'off' });
+    setFiles((prev) => prev.map((f) => (f.id === id
+      ? { ...f, linked, sets: linked ? followMaster(f.sets, master) : f.sets }
+      : f)));
+  };
   // A change on the "All files" row goes to every linked file.
   const changeMaster = (next) => {
     setMaster(next);
@@ -430,6 +482,10 @@ export default function Explorer({ status, active, settings, onSettings, records
   // The only file has no "All files" row to come off. It stays linked and its change is made to that
   // row's selection, so the next file starts the same way. A curve it does not have is left as it was.
   const patchSet = (key, patch) => {
+    const owner = files.find((file) => file.sets.some((own) => own.key === key));
+    const before = owner?.sets.find((own) => own.key === key);
+    const choice = before && choiceMade(before, { ...before, ...patch }, before.has);
+    if (choice) usedOnCard(owner, { ...choice, channel: GROUP_NAMES[groupOf(before)] });
     const set = files.length === 1 && files[0].linked && files[0].sets.find((own) => own.key === key);
     if (set) {
       const group = groupOf(set);
@@ -446,6 +502,7 @@ export default function Explorer({ status, active, settings, onSettings, records
   };
   // The row's own link: every file linked, or every file on its own; new files start the same way.
   const linkAllFiles = (linked) => {
+    usedOnAllFiles({ control: 'Link', set_to: linked ? 'on' : 'off' });
     setLinkFiles(linked);
     setFiles((prev) => prev.map((f) => ({ ...f, linked, sets: linked ? followMaster(f.sets, master) : f.sets })));
   };
@@ -460,7 +517,9 @@ export default function Explorer({ status, active, settings, onSettings, records
   // The cards' order is the order of the legend, of the curves on the plot and of the CSV's columns.
   // The colors go by it too: see colorsByPlace. A reference nobody picked (the first one shown) is
   // held, so a move never shifts the curves' levels.
-  const move = useCardMove((ids) => {
+  const move = useCardMove((ids, moved) => {
+    // Reported only when the card ends up somewhere else.
+    if (ids.some((id, index) => id !== files[index]?.id)) usedOnCard(fileOf(moved), { control: 'Move' });
     if (referenceMode) setPickedReference(referenceKey);
     const place = (file) => { const index = ids.indexOf(file.id); return index < 0 ? ids.length : index; };
     setFiles((prev) => [...prev].sort((a, b) => place(a) - place(b)));
@@ -511,18 +570,71 @@ export default function Explorer({ status, active, settings, onSettings, records
   const title = titleEdited ? view.plotInfo : autoTitle;
   const base = fileNameBase(title || 'SJPlot comparison');
 
+  // For usage tracking: what is on the plot. A curve counts when it is switched on and has points;
+  // one whose file has only just arrived is counted by its measurements until its curves are finished.
+  const onPlot = () => {
+    const perFile = files.filter((file) => file.status === 'done').map((file) => file.sets.flatMap((set) => (set.visible
+      ? CURVES.filter(({ name }) => set.show[name] && (finished[set.key] ? finished[set.key][name].f.length > 0 : set.has[name]))
+      : []).map((curve) => curve.name)));
+    return {
+      smoothing: SMOOTHING_CHOICES.find((choice) => choice.value === view.smoothing)?.label,
+      norm_mode: normModeWords(view.normMode), normalize_hz: hzWords(view.normalize), end_hz: hzWords(view.endF),
+      files_shown: perFile.filter((names) => names.length).length,
+      curves_shown: perFile.flat().length,
+      ...curveFields(perFile.flat()),
+    };
+  };
+
+  // What was noted is sent now, after the page has drawn its result. Tracking never gets in the
+  // way of the tool, so nothing here is allowed to throw.
+  useEffect(() => {
+    if (!noted.length) return;
+    try {
+      const after = { ...onPlot(), ...zoomFields(zoomRef.current?.()?.x) };
+      for (const [name, fields] of noted) trackExplorer(name, { ...fields, ...after });
+    } catch {
+      // Left unsent.
+    }
+    // Only those sent are taken off: another may have been noted since this draw.
+    setNoted((notes) => notes.slice(noted.length));
+    // What is on the plot is read as it is in the draw that shows these notes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noted]);
+
   // The image or the CSV was downloaded, or could not be. What is on the plot can come from many
   // runs, so this belongs to the session and names no run.
   // own: what only that kind of download has.
-  const downloaded = (kind, own, failure) => track('explorer_download', {
-    tab: 'explorer', download_kind: kind,
-    smoothing: SMOOTHING_CHOICES.find((choice) => choice.value === view.smoothing)?.label,
-    norm_mode: normModeWords(view.normMode), normalize_hz: hzWords(view.normalize), end_hz: hzWords(view.endF),
-    files_shown: new Set(drawable.map((entry) => entry.file.id)).size,
-    curves_shown: drawable.reduce((count, entry) => count + shownCurves(entry).length, 0),
-    ...curveFields(drawable.flatMap((entry) => shownCurves(entry).map((curve) => curve.name))),
-    ...own, ...outcomeOf(failure),
+  const downloaded = (kind, own, failure) => trackExplorer('explorer_download', {
+    control: kind === 'png' ? 'Download image (PNG)' : 'Download CSV', download_kind: kind,
+    ...onPlot(), ...own, ...outcomeOf(failure),
   });
+
+  // The user moved a range on the plot, or reset the zoom.
+  const zoomed = (reset) => {
+    const { zoom_low_hz: low, zoom_high_hz: high } = zoomFields(zoomRef.current?.()?.x);
+    if (reset) usedOnPlot({ control: 'Reset zoom' });
+    else usedOnPlot({ control: 'Zoom', set_to: low === 'not zoomed' ? 'dB range only' : `${low} to ${high}` });
+  };
+  // A frequency box is reported when it is left, if what it holds has changed.
+  const boxWas = useRef({});
+  const reportedWhenLeft = (control, key) => ({
+    onFocus: () => { boxWas.current[key] = view[key]; },
+    onBlur: () => { if (String(view[key]) !== String(boxWas.current[key])) usedOnPlot({ control, set_to: hzWords(view[key]) }); },
+  });
+  const pickReference = (key) => {
+    const owner = files.find((file) => file.sets.some((own) => own.key === key));
+    const set = owner?.sets.find((own) => own.key === key);
+    if (set && key !== referenceKey) usedOnCard(owner, { control: 'Set reference', channel: GROUP_NAMES[groupOf(set)] });
+    setPickedReference(key);
+  };
+  // A change on the "All files" row, from the row itself.
+  const masterChosen = (next) => {
+    for (const group of Object.keys(GROUP_NAMES)) {
+      const choice = choiceMade(master[group], next[group]);
+      if (choice) usedOnAllFiles({ ...choice, channel: GROUP_NAMES[group] });
+    }
+    changeMaster(next);
+  };
 
   const downloadImage = async () => {
     setError(null);
@@ -566,7 +678,8 @@ export default function Explorer({ status, active, settings, onSettings, records
       key="all" master={master} groups={['L', 'R', 'S'].filter((group) => allSets.some((set) => groupOf(set) === group))}
       counts={{ files: files.length, linked: files.filter((file) => file.linked && file.status !== 'error').length }}
       linkFiles={linkFiles} atTop={masterAtTop}
-      onMaster={changeMaster} onLinkFiles={linkAllFiles} onRemoveAll={() => setFiles([])} onAtTop={setMasterAtTop}
+      onMaster={masterChosen} onLinkFiles={linkAllFiles} onAtTop={setMasterAtTop}
+      onRemoveAll={() => { usedOnAllFiles({ control: 'Remove all files' }); setFiles([]); }}
     />
   );
   const busy = status.processing || !status.pyReady;
@@ -624,7 +737,7 @@ export default function Explorer({ status, active, settings, onSettings, records
           {namedFiles.map((file) => (
             <FileRow
               key={file.id} file={file} alone={files.length === 1} referenceMode={referenceMode} referenceKey={referenceKey} move={move}
-              onRename={renameFile} onRemove={removeFile} onSet={patchSet} onReference={setPickedReference} onLink={linkFile}
+              onRename={renameFile} onRemove={removeFile} onSet={patchSet} onReference={pickReference} onLink={linkFile}
             />
           ))}
           {!masterAtTop && masterCard}
@@ -633,17 +746,27 @@ export default function Explorer({ status, active, settings, onSettings, records
 
       <Paper sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
         <Box sx={GRID}>
-          <TextField {...field} select label="Octave Smoothing" value={view.smoothing} onChange={(e) => setView({ ...view, smoothing: Number(e.target.value) })}>
+          <TextField
+            {...field} select label="Octave Smoothing" value={view.smoothing}
+            onChange={(e) => {
+              const smoothing = Number(e.target.value);
+              usedOnPlot({ control: 'Octave Smoothing', set_to: SMOOTHING_CHOICES.find((choice) => choice.value === smoothing)?.label });
+              setView({ ...view, smoothing });
+            }}
+          >
             {SMOOTHING_CHOICES.map((choice) => <MenuItem key={choice.value} value={choice.value}>{choice.menu ?? choice.label}</MenuItem>)}
           </TextField>
-          <TextField {...field} select label="Normalization Mode" value={view.normMode} onChange={setViewField('normMode')}>
+          <TextField
+            {...field} select label="Normalization Mode" value={view.normMode}
+            onChange={(e) => { usedOnPlot({ control: 'Normalization Mode', set_to: normModeWords(e.target.value) }); setView({ ...view, normMode: e.target.value }); }}
+          >
             {/* The tool's own terms, in Advanced's order. The Explorer starts on Absolute. */}
             <MenuItem value="balance">Relative (L at 0 dB, R relative to L)</MenuItem>
             <MenuItem value="same_point">Absolute</MenuItem>
             <MenuItem value="reference">Reference</MenuItem>
           </TextField>
-          <TextField {...field} type="number" label="Normalize (Hz)" value={view.normalize} onChange={setViewField('normalize')} slotProps={HZ_STEPS} />
-          <TextField {...field} type="number" label="End Frequency (Hz)" value={view.endF} onChange={setViewField('endF')} slotProps={{ ...SHRINK, ...HZ_STEPS }} />
+          <TextField {...field} type="number" label="Normalize (Hz)" value={view.normalize} onChange={setViewField('normalize')} slotProps={HZ_STEPS} {...reportedWhenLeft('Normalize (Hz)', 'normalize')} />
+          <TextField {...field} type="number" label="End Frequency (Hz)" value={view.endF} onChange={setViewField('endF')} slotProps={{ ...SHRINK, ...HZ_STEPS }} {...reportedWhenLeft('End Frequency (Hz)', 'endF')} />
         </Box>
       </Paper>
 
@@ -652,7 +775,7 @@ export default function Explorer({ status, active, settings, onSettings, records
       <Paper sx={{ overflow: 'hidden', display: loaded ? 'block' : 'none' }}>
         <ComparisonPlot
           shown={drawable} anyFiles={files.length > 0} emptyNote={anyOn ? '' : 'No curves are on'}
-          normalize={normalize ?? 1000} normalizeMode={view.normMode} active={active && loaded} zoomRef={zoomRef}
+          normalize={normalize ?? 1000} normalizeMode={view.normMode} active={active && loaded} zoomRef={zoomRef} onZoom={zoomed}
         />
       </Paper>
 

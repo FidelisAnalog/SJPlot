@@ -61,7 +61,7 @@ function scrollerOf(el) {
  * Escape puts it back.
  * The list is put in its new order only when the card is let go.
  *
- * @param {(ids: any[]) => void} onOrder Called with the cards' ids in their new order.
+ * @param {(ids: any[], moved: any) => void} onOrder Called with the cards' ids in their new order, and the id of the card that was moved.
  * @returns {{ card: (id) => object, strip: (id) => object }} The props for a card and for its strip.
  */
 export function useCardMove(onOrder) {
@@ -77,8 +77,8 @@ export function useCardMove(onOrder) {
   }).sort((a, b) => a.top - b.top);
 
   /** The list's new order is drawn at once, so the cards' shifts can be dropped in the same moment. */
-  const putInOrder = (items) => {
-    flushSync(() => latest.current(items.map((item) => item.id)));
+  const putInOrder = (items, moved) => {
+    flushSync(() => latest.current(items.map((item) => item.id), moved));
     for (const { el } of items) {
       el.style.transition = 'none';
       el.style.transform = '';
@@ -165,7 +165,7 @@ export function useCardMove(onOrder) {
       const order = items.slice();
       order.splice(to, 0, order.splice(from, 1)[0]);
       drag.current = null;
-      putInOrder(order);
+      putInOrder(order, order[to].id);
     }, SLIDE_MS + 10);
   }
   const onEscapeRef = useRef(null);
@@ -214,7 +214,7 @@ export function useCardMove(onOrder) {
     const to = from + step;
     if (from < 0 || to < 0 || to >= order.length) return;
     order.splice(to, 0, order.splice(from, 1)[0]);
-    putInOrder(order);
+    putInOrder(order, id);
     e.currentTarget.focus();
     cards.current.get(id)?.scrollIntoView({ block: 'nearest' });
   };

@@ -20,13 +20,24 @@
  *                               Advanced   plot_style, norm_mode, normalize_hz, start_hz, end_hz
  *                               Explorer   workers
  *   sjplot_run_finish         the run ended: the same, plus outcome, analysis_ms, sample_rate
- *   sjplot_plot_download, sjplot_plot_copy, sjplot_csv_download, sjplot_explorer_send
+ *   sjplot_plot_download, sjplot_plot_copy, sjplot_csv_download
  *                             a Standard or Advanced plot was taken: run_id, tab, test_record,
  *                             riaa_choice, the tab's own settings, outcome
- *   sjplot_explorer_download  the Explorer's image or CSV was taken: tab, download_kind, smoothing,
- *                             norm_mode, normalize_hz, end_hz, files_shown, curves_shown,
- *                             curve_response, curve_crosstalk, curve_2h, curve_3h, outcome; and
- *                             for the image, which keeps the zoom, zoom_low_hz, zoom_high_hz
+ *   sjplot_explorer_card      a card got its curves in the Explorer: run_id (the run the curves
+ *                             came from), card, card_source (upload, or the tab a plot was sent
+ *                             from: standard, advanced), control, test_record, riaa_choice
+ *   sjplot_explorer_change    a control was used on a card, on the "All files" card or on the
+ *                             plot: control, set_to, control_on (Card, All files, Plot), channel,
+ *                             and on a card, card and run_id
+ *   sjplot_explorer_download  the Explorer's image or CSV was taken: control, download_kind, outcome
+ *
+ * Those three are the Explorer's own. Each also carries tab, step (its place among them since
+ * the page loaded: 001, 002, ...) and what is on the plot after it: smoothing, norm_mode,
+ * normalize_hz, end_hz, files_shown, curves_shown, curve_response, curve_crosstalk, curve_2h,
+ * curve_3h, zoom_low_hz, zoom_high_hz. The CSV's has no zoom: a CSV ignores it.
+ * control is the control's name on the screen. A plot sent to the Explorer is reported there, as
+ * the cards it makes, and not by the tab it was sent from.
+ *
  *   sjplot_file_refused       a file the user gave never became a run: tab, error_kind
  *   sjplot_link_error         the file named in the page's address could not be loaded: error_kind
  *   sjplot_python_load_error  Python did not load: error_kind
@@ -109,6 +120,21 @@ export function track(name, fields = {}) {
   } catch {
     // Tracking never gets in the way of the tool.
   }
+}
+
+let explorerSteps = 0;
+let explorerCards = 0;
+/** A new card's number: 1 for the first card to get its curves in the Explorer since the page loaded. */
+export const newCardNumber = () => String(++explorerCards);
+
+/**
+ * Send one of the Explorer's own events. It is given tab and step: see the top of this file.
+ * @param {string} name Its name without "sjplot_".
+ * @param {object} fields
+ */
+export function trackExplorer(name, fields) {
+  explorerSteps += 1;
+  track(name, { tab: 'explorer', step: String(explorerSteps).padStart(3, '0'), ...fields });
 }
 
 /** The outcome fields: "ok", or "error" with the error's kind. */
