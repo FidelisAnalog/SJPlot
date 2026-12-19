@@ -4,7 +4,7 @@ SJPlot is at [myhi.fi/tools/sjplot](https://myhi.fi/tools/sjplot).
 
 ## 19.1.5
 
-Not released yet.
+December 19, 2026
 
 * Internal changes only. Nothing looks or works differently.
 
