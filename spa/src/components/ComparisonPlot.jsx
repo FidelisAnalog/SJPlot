@@ -136,10 +136,14 @@ function rangesToDraw(unzoomed, zoom) {
  *        { x: [low Hz, high Hz], y: [low dB, high dB], y2: [low dB, high dB] }. The dB ranges are
  *        always the ones on screen, zoomed or not (y2 only when there is a distortion axis).
  *        x is given only when the frequency range is zoomed; otherwise the image keeps its own
- *        margin either side of the curves.
+ *        margin either side of the curves. Null until a plot has been drawn.
+ *        onZoom: called when the user has moved a range (false), or has reset a zoom (true).
+ *        Plotly reports a move once, when it ends.
  */
-export default function ComparisonPlot({ shown, anyFiles, emptyNote, normalize, normalizeMode, active, zoomRef }) {
+export default function ComparisonPlot({ shown, anyFiles, emptyNote, normalize, normalizeMode, active, zoomRef, onZoom }) {
   const divRef = useRef(null);
+  const onZoomRef = useRef(onZoom);
+  onZoomRef.current = onZoom;
   const zoom = useRef({});          // the ranges the user has zoomed to; empty when not zoomed
   const unzoomed = useRef(null);    // the unzoomed ranges for what is drawn now
   const held = useRef(null);        // what an empty plot keeps from the last one with curves: { full, secondAxis, yTitle, margin }
@@ -186,6 +190,7 @@ export default function ComparisonPlot({ shown, anyFiles, emptyNote, normalize, 
   const resetZoom = useCallback(() => {
     const div = divRef.current;
     if (!div || !unzoomed.current) return;
+    if (Object.keys(zoom.current).length) onZoomRef.current?.(true);
     zoom.current = {};
     const full = unzoomed.current;
     moving.current = true;
@@ -376,13 +381,17 @@ export default function ComparisonPlot({ shown, anyFiles, emptyNote, normalize, 
         if (keys.some((key) => key.startsWith('yaxis.range'))) next.y = showing.yaxis.range.slice();
         if (keys.some((key) => key.startsWith('yaxis2.range')) && showing.yaxis2) next.y2 = showing.yaxis2.range.slice();
         zoom.current = next;
-        if (keys.some((key) => key.includes('axis') && key.includes('.range'))) showBandsInView();
+        if (keys.some((key) => key.includes('axis') && key.includes('.range'))) {
+          showBandsInView();
+          onZoomRef.current?.(false);
+        }
       });
       div.on('plotly_doubleclick', resetZoom);
     });
 
     if (zoomRef) {
       zoomRef.current = () => {
+        if (!unzoomed.current) return null;
         const zoomed = zoom.current;
         const ranges = rangesToDraw(unzoomed.current, zoomed);
         const region = { y: ranges.y };

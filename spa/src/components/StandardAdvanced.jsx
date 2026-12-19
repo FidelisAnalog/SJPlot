@@ -164,15 +164,14 @@ export default function StandardAdvanced({ mode, active, settings, onSettings, s
     }
   }, [mode, settings, file0, file1, status, link.file]);
 
-  // The plot was copied, downloaded or sent to the Explorer, or its CSV was downloaded; or that failed.
+  // The plot was copied or downloaded, or its CSV was downloaded; or that failed.
   const plotUsed = (event, failure) => plotRun && track(event, { ...plotRun, ...outcomeOf(failure) });
 
   // "Send to Explorer": the measurements go as they are, so nothing is analyzed again.
-  // The button is off while this plot is in the Explorer.
+  // The button is off while this plot is in the Explorer. The run goes with them: the Explorer
+  // reports the cards it makes, with the run they came from.
   const inExplorer = Boolean(plotRun) && sentRuns.includes(plotRun.run_id);
-  const sendToExplorer = () => {
-    if (onSend({ runId: plotRun.run_id, files: plotFiles })) plotUsed('explorer_send');
-  };
+  const sendToExplorer = () => onSend({ run: plotRun, files: plotFiles });
 
   const { processing, pyReady } = status;
 
