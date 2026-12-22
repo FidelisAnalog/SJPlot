@@ -5,7 +5,8 @@ export default function Footer() {
   return (
     <Box sx={{ mt: 3, pt: 2, borderTop: 1, borderColor: 'divider', textAlign: 'center', color: 'text.secondary' }}>
       <Typography variant="body2">
-        <Link href={REPO_URL} target="_blank" rel="noopener">SJPlot</Link> by JP Jones, conceived by Scott Wurcer
+        {/* The version is the engine's own, read from SJPlot.py when the page is built: see vite.config.js. */}
+        <Link href={REPO_URL} target="_blank" rel="noopener">SJPlot</Link> {__SJPLOT_VERSION__} by JP Jones, conceived by Scott Wurcer
       </Typography>
       <Typography variant="body2" sx={{ mt: 1 }}>
         Need help? Read the{' '}
