@@ -1,6 +1,6 @@
 # SJPlot Signal Processing Pipeline Analysis
 
-This describes the processing in `SJPlot.py` version 19.1.5, stage by stage: what is done to
+This describes the processing in `SJPlot.py` version 19.1.6, stage by stage: what is done to
 the audio, with which numbers, and in which function. It was written by an AI from that
 version's code. Where it differs from the code, the code is right.
 

@@ -80,7 +80,7 @@ import json
 import io
 
 
-__version__ = "19.1.5"
+__version__ = "19.1.6"
 
 
 logger = logging.getLogger(__name__)

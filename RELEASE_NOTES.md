@@ -2,6 +2,12 @@
 
 SJPlot is at [myhi.fi/tools/sjplot](https://myhi.fi/tools/sjplot).
 
+## 19.1.6
+
+December 22, 2026
+
+* The line at the foot of the page shows the SJPlot version.
+
 ## 19.1.5
 
 December 19, 2026
